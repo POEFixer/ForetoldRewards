@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.6
+
+- Built with the current plugin SDK headers (desktop 396: the Well of Souls offers; desktop 395: merchant tab listings and item granted skills). Nothing changes in what the plugin does.
+
 ## 1.0.5
 
 - Source notes only: how a second reward is kept apart from the first, as of game patch 0.5.5f. Nothing changes in use.
