@@ -29,6 +29,7 @@
 #include <fstream>
 #include <filesystem>
 #include <set>
+#include <iterator>
 #include <cstdarg>
 #include <sal.h>
 
@@ -41,6 +42,7 @@
 #include "FR_RewardText.h"
 #include "FR_PoolView.h"
 #include "FR_Search.h"
+#include "FR_Biomes.h"
 
 using namespace PluginSDK;
 
@@ -177,18 +179,23 @@ const ImU32 kRewardDefaultCol = IM_COL32(150,200,255,255);
 // low 2 bits = map state
 //   0=unavailable, 1=available, 2=completed+available, 3=completed+unavailable.
 constexpr int       MAPSTATE_COMPLETED = 0x2;   // bit1 => completed / "Map Attempted"
-constexpr int       BIOME_COUNT        = 13;
+// The atlas biomes (EndgameMapBiomes rows, 16 on PoE2 1.0) and the exclusions file: FR_Biomes.h.
+constexpr int       BIOME_COUNT        = FR::kBiomeCount;
 // Breach Stronghold (BiomeKey(9)) is special in routing: a path may START on it (when revealed /
 // purple) but may NOT pass THROUGH it as a reward node. Every other excluded biome blocks both.
 // See ClassifyMapForRouting + IsEligible. (User-required rule, 2026-06-16.)
-constexpr int       BIOME_BREACH_STRONGHOLD = 9;
+constexpr int       BIOME_BREACH_STRONGHOLD = FR::kBiomeBreachStronghold;
 
 // A biome's name key, by biome id (drawn through Tr; config/excluded_biomes.txt keeps the ids).
+// One key per EndgameMapBiomes row, in row order (test/test_biomes.cpp reads this table); 13..15
+// are PoE2 1.0's castles (KaruiCastle, MarakethCastle, EzomyteCastle), named after their castle.
 const char* BiomeKey(int id) {
     static constexpr const char* k[] = { Key("biome_water"), Key("biome_mountain"), Key("biome_grass"),
         Key("biome_forest"), Key("biome_swamp"), Key("biome_desert"), Key("biome_city_6"), Key("biome_city_7"),
         Key("biome_city_8"), Key("biome_breach_stronghold"), Key("biome_ocean"), Key("biome_island"),
-        Key("biome_oriath") };
+        Key("biome_oriath"), Key("biome_karui_castle"), Key("biome_maraketh_castle"),
+        Key("biome_ezomyte_castle") };
+    static_assert(std::size(k) == BIOME_COUNT, "one name key per EndgameMapBiomes row");
     return (id >= 0 && id < BIOME_COUNT) ? k[id] : Key("biome_unknown");
 }
 
@@ -627,16 +634,13 @@ private:
             m_exclContains.push_back("Hideout");
             SaveExclusionsMaps();   // create the file with defaults on first run
         }
+        // A file from before PoE2 1.0 lists ids 0..12 only: the castles 13..15 load not excluded,
+        // as on a fresh install (FR_Biomes.h).
         std::ifstream bf(ExclBiomesPath());
         if (bf.is_open()) {
-            std::string line;
-            while (std::getline(bf, line)) {
-                line = Trim(line);
-                if (line.empty() || line[0] == '#') continue;
-                try { m_exclBiomes.insert(std::stoi(line)); } catch (...) {}
-            }
+            m_exclBiomes = FR::ParseExcludedBiomes(bf);
         } else {
-            m_exclBiomes.insert(9);   // Breach Stronghold excluded by default on a fresh install (id 9)
+            m_exclBiomes = FR::DefaultExcludedBiomes();   // Breach Stronghold only, on a fresh install
             SaveExclusionsBiomes();
         }
         std::ifstream sf(ExclDir() / "search.txt");
@@ -667,10 +671,7 @@ private:
         std::error_code ec; std::filesystem::create_directories(ExclDir(), ec);
         std::ofstream f(ExclBiomesPath(), std::ios::trunc);
         if (!f.is_open()) return;
-        f << "# ForetoldRewards excluded biomes, one id per line.\n";
-        f << "# 0=Water 1=Mountain 2=Grass 3=Forest 4=Swamp 5=Desert 6-8=City\n";
-        f << "# 9=Breach Stronghold 10=Ocean 11=Island 12=Oriath\n";
-        for (int b : m_exclBiomes) f << b << "\n";
+        FR::WriteExcludedBiomes(f, m_exclBiomes);
     }
 
     void SaveSearch() {   // persist the search box text to config/search.txt
@@ -2314,6 +2315,6 @@ extern "C" PLUGIN_API void DestroyPlugin(Plugin* p) { delete p; }
 POEFIXER_PLUGIN_INFO(
     "ForetoldRewards",
     "Foretold Rewards",
-    "1.0.6",
+    "1.0.7",
     "POEFixer",
     "Shows the priced rewards the Rite of the Nameless can offer on each atlas map, so you can plan your route before you run it.")

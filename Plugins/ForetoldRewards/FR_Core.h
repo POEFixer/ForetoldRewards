@@ -42,7 +42,7 @@ namespace FR {
 // 25/25 against the game's own results); the plugin reads game state only
 // through the SDK services.
 
-constexpr int       WEIGHT_CAP_KEY   = 26381;   // map_ritual_rite_additional_maps, runtime Stats row + 1 (0.5.5)
+constexpr int       WEIGHT_CAP_KEY   = 26245;   // map_ritual_rite_additional_maps, runtime Stats row + 1 (1.0; 26381 on 0.5.5)
 
 constexpr uint32_t  MARKER_PROLIF    = 0x461;   // historical; reward maps span several markers
 constexpr uint32_t  MARKER_NONREWARD = 0x47B;   // line map type that does NOT display a foretold reward

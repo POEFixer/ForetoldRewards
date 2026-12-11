@@ -13,7 +13,7 @@
 //   * pick  = streaming weighted reservoir over the eligible pool rows (draw a uniform in
 //             [0, runningTotal); select the row if draw < rowWeight).
 //   * elig  = pool row eligible iff it has no condition OR v57.lookup(condKey) != 0.
-//   * 2nd   = with prob v57.lookup(26382)% (d100 on a SEPARATE seed), a second reward is
+//   * 2nd   = with prob v57.lookup(CALC_KEY_COMPOUND)% (d100 on a SEPARATE seed), a second reward is
 //             picked with count=1, excluding every row whose Mod shares a family with the primary.
 //
 // The pool (weights/conditions/reward ids) is STATIC game data baked below from a live dump
@@ -33,6 +33,15 @@
 // weights, Mod ids and stat groups are unchanged; their rewardStatRid values moved +2.
 // Rechecked against today's IDA database and matching live code bytes. The game's
 // cap is 5 + the SUM of additional-map stat rows: START plus 4/5/6 reward maps.
+//
+// PoE2 1.0 (11.12.2026 unpack): Stats.dat rows moved down (30148 rows, was 27299). Re-derived
+// by Stat Id: unique gate map_ritual_rite_enable_better_specific_item_rewards (the rows'
+// ConditionStat) 25954 -> 25808, path cap map_ritual_rite_additional_maps 26381 -> 26245,
+// compound chance map_ritual_rite_additional_modifier_chance_% 26382 -> 26246 (runtime =
+// Stats row + 1). RitualAtlasLineMods matched row by row against 25.11.2026: same 67 rows in
+// the same order, same weights, Mod Ids, Mod2 Ids, condition stat and Mod stat Ids; only the
+// rewardStatRid values moved (Stat1 rows). Stat1 and Mods.Families still make the same 47
+// groups (tools/foretold_pool_check.py). Not yet confirmed live in v57 (servers closed).
 #pragma once
 
 #include <cstdint>
@@ -55,73 +64,73 @@ struct CalcPoolRow { int32_t weight; int32_t condKey; int32_t rewardStatRid; con
 
 inline const std::vector<CalcPoolRow>& CalcPool() {
     static const std::vector<CalcPoolRow> k = {
-        /* 0*/ {65000,    0, 25999, "RitualRiteOtherMapsIncreasedTribute"},
-        /* 1*/ {48750,    0, 26000, "RitualRiteOtherMapsFreeRerolls"},
-        /* 2*/ {65000,    0, 26001, "RitualRiteOtherMapsRerollCost"},
-        /* 3*/ {0,        0, 26002, "RitualRiteOtherMapsAdditionalRerolls"},
-        /* 4*/ {65000,    0, 26735, "RitualRiteOtherMapsAdditionalPacks"},
-        /* 5*/ {65000,    0, 26736, "RitualRiteOtherMapsRewardsAmount"},
-        /* 6*/ {1800,     0, 26656, "RitualRiteContainsVeryRareUnique"},
-        /* 7*/ {30,   25954, 26004, "RitualRiteContainsMageblood"},
-        /* 8*/ {30,   25954, 26647, "RitualRiteContainsHeadhunter"},
-        /* 9*/ {30,   25954, 26648, "RitualRiteContainsKalandrasTouch"},
-        /*10*/ {120,  25954, 26649, "RitualRiteContainsQueenOfTheForest"},
-        /*11*/ {120,  25954, 26650, "RitualRiteContainsAlphasHowl"},
-        /*12*/ {120,  25954, 26651, "RitualRiteContainsDefianceOfDestiny"},
-        /*13*/ {120,  25954, 26652, "RitualRiteContainsYokeOfSuffering"},
-        /*14*/ {120,  25954, 26653, "RitualRiteContainsAstramentis"},
-        /*15*/ {120,  25954, 26654, "RitualRiteContainsDreamFragments"},
-        /*16*/ {120,  25954, 26655, "RitualRiteContainsOriginalSin"},
-        /*17*/ {0,        0, 26005, "RitualRiteContainsOmenGreaterAnnulment"},
-        /*18*/ {18900,    0, 26669, "RitualRiteContainsOmenAmelioration"},
-        /*19*/ {3500,     0, 26670, "RitualRiteContainsOmenWhittling"},
-        /*20*/ {700,      0, 26671, "RitualRiteContainsOmenSinistralErasure"},
-        /*21*/ {700,      0, 26672, "RitualRiteContainsOmenDextralErasure"},
-        /*22*/ {0,        0, 26673, "RitualRiteContainsOmenCorruption"},
-        /*23*/ {28350,    0, 26674, "RitualRiteContainsOmenSinistralExaltation"},
-        /*24*/ {28350,    0, 26675, "RitualRiteContainsOmenDextralExaltation"},
-        /*25*/ {700,      0, 26676, "RitualRiteContainsOmenSinistralAnnulment"},
-        /*26*/ {700,      0, 26677, "RitualRiteContainsOmenDextralAnnulment"},
-        /*27*/ {3500,     0, 26688, "RitualRiteContainsOmenBlessed"},
-        /*28*/ {140,      0, 26689, "RitualRiteContainsOmenChance"},
-        /*29*/ {700,      0, 26690, "RitualRiteContainsOmenSanctification"},
-        /*30*/ {3500,     0, 26691, "RitualRiteContainsOmenDextralCrystallisation"},
-        /*31*/ {3500,     0, 26692, "RitualRiteContainsOmenSinistralCrystallisation"},
-        /*32*/ {10000,    0, 26003, "RitualRiteContainsDivineOrbs"},
-        /*33*/ {5000,     0, 26003, "RitualRiteContainsDivineOrbs2"},
-        /*34*/ {2000,     0, 26003, "RitualRiteContainsDivineOrbs5"},
-        /*35*/ {20833,    0, 26006, "RitualRiteContainsChaosOrbs2"},
-        /*36*/ {10417,    0, 26006, "RitualRiteContainsChaosOrbs4"},
-        /*37*/ {5208,     0, 26006, "RitualRiteContainsChaosOrbs8"},
-        /*38*/ {100000,   0, 26007, "RitualRiteContainsExaltedOrbs2"},
-        /*39*/ {50000,    0, 26007, "RitualRiteContainsExaltedOrbs4"},
-        /*40*/ {25000,    0, 26007, "RitualRiteContainsExaltedOrbs8"},
-        /*41*/ {2500,     0, 26657, "RitualRiteContainsOrbsOfAnnulment"},
-        /*42*/ {1250,     0, 26657, "RitualRiteContainsOrbsOfAnnulment2"},
-        /*43*/ {2500,     0, 26658, "RitualRiteContainsOrbsOfChance"},
-        /*44*/ {1250,     0, 26658, "RitualRiteContainsOrbsOfChance2"},
-        /*45*/ {20400,    0, 26659, "RitualRiteContainsGreaterAugmentation2"},
-        /*46*/ {10200,    0, 26659, "RitualRiteContainsGreaterAugmentation4"},
-        /*47*/ {5100,     0, 26659, "RitualRiteContainsGreaterAugmentation8"},
-        /*48*/ {11017,    0, 26660, "RitualRiteContainsGreaterTransmutation2"},
-        /*49*/ {5508,     0, 26660, "RitualRiteContainsGreaterTransmutation4"},
-        /*50*/ {2754,     0, 26660, "RitualRiteContainsGreaterTransmutation8"},
-        /*51*/ {1792,     0, 26661, "RitualRiteContainsGreaterChaos"},
-        /*52*/ {896,      0, 26661, "RitualRiteContainsGreaterChaos2"},
-        /*53*/ {358,      0, 26661, "RitualRiteContainsGreaterChaos5"},
-        /*54*/ {5733,     0, 26662, "RitualRiteContainsGreaterRegal"},
-        /*55*/ {2867,     0, 26662, "RitualRiteContainsGreaterRegal2"},
-        /*56*/ {1147,     0, 26662, "RitualRiteContainsGreaterRegal5"},
-        /*57*/ {3480,     0, 26663, "RitualRiteContainsGreaterExalt"},
-        /*58*/ {1740,     0, 26663, "RitualRiteContainsGreaterExalt2"},
-        /*59*/ {696,      0, 26663, "RitualRiteContainsGreaterExalt5"},
-        /*60*/ {6100,     0, 26664, "RitualRiteContainsPerfectAugmentation"},
-        /*61*/ {3050,     0, 26664, "RitualRiteContainsPerfectAugmentation2"},
-        /*62*/ {3300,     0, 26665, "RitualRiteContainsPerfectTransmutation"},
-        /*63*/ {1650,     0, 26665, "RitualRiteContainsPerfectTransmutation2"},
-        /*64*/ {438,      0, 26666, "RitualRiteContainsPerfectChaos"},
-        /*65*/ {1400,     0, 26667, "RitualRiteContainsPerfectRegal"},
-        /*66*/ {420,      0, 26668, "RitualRiteContainsPerfectExalt"},
+        /* 0*/ {65000,    0, 25859, "RitualRiteOtherMapsIncreasedTribute"},
+        /* 1*/ {48750,    0, 25860, "RitualRiteOtherMapsFreeRerolls"},
+        /* 2*/ {65000,    0, 25861, "RitualRiteOtherMapsRerollCost"},
+        /* 3*/ {0,        0, 25862, "RitualRiteOtherMapsAdditionalRerolls"},
+        /* 4*/ {65000,    0, 26608, "RitualRiteOtherMapsAdditionalPacks"},
+        /* 5*/ {65000,    0, 26609, "RitualRiteOtherMapsRewardsAmount"},
+        /* 6*/ {1800,     0, 26524, "RitualRiteContainsVeryRareUnique"},
+        /* 7*/ {30,   25808, 25864, "RitualRiteContainsMageblood"},
+        /* 8*/ {30,   25808, 26515, "RitualRiteContainsHeadhunter"},
+        /* 9*/ {30,   25808, 26516, "RitualRiteContainsKalandrasTouch"},
+        /*10*/ {120,  25808, 26517, "RitualRiteContainsQueenOfTheForest"},
+        /*11*/ {120,  25808, 26518, "RitualRiteContainsAlphasHowl"},
+        /*12*/ {120,  25808, 26519, "RitualRiteContainsDefianceOfDestiny"},
+        /*13*/ {120,  25808, 26520, "RitualRiteContainsYokeOfSuffering"},
+        /*14*/ {120,  25808, 26521, "RitualRiteContainsAstramentis"},
+        /*15*/ {120,  25808, 26522, "RitualRiteContainsDreamFragments"},
+        /*16*/ {120,  25808, 26523, "RitualRiteContainsOriginalSin"},
+        /*17*/ {0,        0, 25865, "RitualRiteContainsOmenGreaterAnnulment"},
+        /*18*/ {18900,    0, 26537, "RitualRiteContainsOmenAmelioration"},
+        /*19*/ {3500,     0, 26538, "RitualRiteContainsOmenWhittling"},
+        /*20*/ {700,      0, 26539, "RitualRiteContainsOmenSinistralErasure"},
+        /*21*/ {700,      0, 26540, "RitualRiteContainsOmenDextralErasure"},
+        /*22*/ {0,        0, 26541, "RitualRiteContainsOmenCorruption"},
+        /*23*/ {28350,    0, 26542, "RitualRiteContainsOmenSinistralExaltation"},
+        /*24*/ {28350,    0, 26543, "RitualRiteContainsOmenDextralExaltation"},
+        /*25*/ {700,      0, 26544, "RitualRiteContainsOmenSinistralAnnulment"},
+        /*26*/ {700,      0, 26545, "RitualRiteContainsOmenDextralAnnulment"},
+        /*27*/ {3500,     0, 26563, "RitualRiteContainsOmenBlessed"},
+        /*28*/ {140,      0, 26564, "RitualRiteContainsOmenChance"},
+        /*29*/ {700,      0, 26565, "RitualRiteContainsOmenSanctification"},
+        /*30*/ {3500,     0, 26566, "RitualRiteContainsOmenDextralCrystallisation"},
+        /*31*/ {3500,     0, 26567, "RitualRiteContainsOmenSinistralCrystallisation"},
+        /*32*/ {10000,    0, 25863, "RitualRiteContainsDivineOrbs"},
+        /*33*/ {5000,     0, 25863, "RitualRiteContainsDivineOrbs2"},
+        /*34*/ {2000,     0, 25863, "RitualRiteContainsDivineOrbs5"},
+        /*35*/ {20833,    0, 25866, "RitualRiteContainsChaosOrbs2"},
+        /*36*/ {10417,    0, 25866, "RitualRiteContainsChaosOrbs4"},
+        /*37*/ {5208,     0, 25866, "RitualRiteContainsChaosOrbs8"},
+        /*38*/ {100000,   0, 25867, "RitualRiteContainsExaltedOrbs2"},
+        /*39*/ {50000,    0, 25867, "RitualRiteContainsExaltedOrbs4"},
+        /*40*/ {25000,    0, 25867, "RitualRiteContainsExaltedOrbs8"},
+        /*41*/ {2500,     0, 26525, "RitualRiteContainsOrbsOfAnnulment"},
+        /*42*/ {1250,     0, 26525, "RitualRiteContainsOrbsOfAnnulment2"},
+        /*43*/ {2500,     0, 26526, "RitualRiteContainsOrbsOfChance"},
+        /*44*/ {1250,     0, 26526, "RitualRiteContainsOrbsOfChance2"},
+        /*45*/ {20400,    0, 26527, "RitualRiteContainsGreaterAugmentation2"},
+        /*46*/ {10200,    0, 26527, "RitualRiteContainsGreaterAugmentation4"},
+        /*47*/ {5100,     0, 26527, "RitualRiteContainsGreaterAugmentation8"},
+        /*48*/ {11017,    0, 26528, "RitualRiteContainsGreaterTransmutation2"},
+        /*49*/ {5508,     0, 26528, "RitualRiteContainsGreaterTransmutation4"},
+        /*50*/ {2754,     0, 26528, "RitualRiteContainsGreaterTransmutation8"},
+        /*51*/ {1792,     0, 26529, "RitualRiteContainsGreaterChaos"},
+        /*52*/ {896,      0, 26529, "RitualRiteContainsGreaterChaos2"},
+        /*53*/ {358,      0, 26529, "RitualRiteContainsGreaterChaos5"},
+        /*54*/ {5733,     0, 26530, "RitualRiteContainsGreaterRegal"},
+        /*55*/ {2867,     0, 26530, "RitualRiteContainsGreaterRegal2"},
+        /*56*/ {1147,     0, 26530, "RitualRiteContainsGreaterRegal5"},
+        /*57*/ {3480,     0, 26531, "RitualRiteContainsGreaterExalt"},
+        /*58*/ {1740,     0, 26531, "RitualRiteContainsGreaterExalt2"},
+        /*59*/ {696,      0, 26531, "RitualRiteContainsGreaterExalt5"},
+        /*60*/ {6100,     0, 26532, "RitualRiteContainsPerfectAugmentation"},
+        /*61*/ {3050,     0, 26532, "RitualRiteContainsPerfectAugmentation2"},
+        /*62*/ {3300,     0, 26533, "RitualRiteContainsPerfectTransmutation"},
+        /*63*/ {1650,     0, 26533, "RitualRiteContainsPerfectTransmutation2"},
+        /*64*/ {438,      0, 26534, "RitualRiteContainsPerfectChaos"},
+        /*65*/ {1400,     0, 26535, "RitualRiteContainsPerfectRegal"},
+        /*66*/ {420,      0, 26536, "RitualRiteContainsPerfectExalt"},
     };
     return k;
 }
@@ -157,7 +166,7 @@ inline void BuildPool(const std::map<int32_t, int32_t>& v57, std::vector<PoolEnt
             e.probability = static_cast<double>(static_cast<uint32_t>(e.weight)) / static_cast<double>(total);
 }
 
-constexpr int32_t CALC_KEY_COMPOUND = 26382;          // map_ritual_rite_additional_modifier_chance_%, runtime Stats row + 1 (0.5.5)
+constexpr int32_t CALC_KEY_COMPOUND = 26246;          // map_ritual_rite_additional_modifier_chance_%, runtime Stats row + 1 (1.0)
 constexpr uint32_t CALC_GATE_SEED4  = 0x91DA3AD9u;    // 4th seed for the compound d100 = (uint32)-1847969063
 
 // 4-word WELL512 step (one draw). Unsigned arithmetic is modular (matches the 32-bit game).

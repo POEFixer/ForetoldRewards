@@ -96,6 +96,7 @@
     <ClInclude Include="FR_Calc.h" />
     <ClInclude Include="FR_PoolView.h" />
     <ClInclude Include="FR_Search.h" />
+    <ClInclude Include="FR_Biomes.h" />
     <ClInclude Include="lang_en.generated.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

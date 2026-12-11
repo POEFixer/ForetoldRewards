@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.7
+
+- Path of Exile 2 1.0: the rewards are worked out from the new game version's data again (which rewards a line can offer, how many maps a path may span and the chance of a second reward).
+- The three castle biomes of Path of Exile 2 1.0 (Karui Castle, Maraketh Castle, Ezomyte Castle) are named and can be excluded in the Exclusions tab; until now a castle map's biome was unknown and could not be excluded. Your saved biome exclusions are kept, and the castles start not excluded.
+
 ## 1.0.6
 
 - Built with the current plugin SDK headers (desktop 396: the Well of Souls offers; desktop 395: merchant tab listings and item granted skills). Nothing changes in what the plugin does.
