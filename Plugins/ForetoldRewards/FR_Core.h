@@ -1,10 +1,12 @@
 // FR_Core.h — Foretold Rewards plugin: cached memory model + offline reward calc.
 //
-// Mechanic (RE-confirmed 2026-06-14, PoE2 0.5.2):
+// Mechanic (RE-confirmed 2026-06-14, PoE2 0.5.2; read again in the 1.0 client and checked live
+// pick by pick on 1.0.0.4.3, 2026-12-16):
 //   reward(map M revealed by anchor A at path-step k) =
 //       g(lineSeed, a3=k, a4 = rank of M in sorted(A.neighbors \ already-selected))
 //   a3 = selected-anchor count (selVecB size), a4 in 0..4 (<=5 neighbour slots),
-//   path = connected non-repeating chain. Only record marker != 0x47B maps show a reward.
+//   path = connected non-repeating chain of REGULAR, uncompleted, loaded maps (FR_Route.h). The
+//   map type comes from memory (FR_MapType.h); the Rite marker is not part of the rule.
 //
 // All atlas panel data (nodes / per-anchor adjacency / selection vectors / Rite
 // line seed / eligibility weights / node names) is read through the host Atlas
@@ -35,6 +37,8 @@
 
 #include "plugin_sdk/PluginSDK.h"
 #include "FR_Calc.h"
+#include "FR_MapType.h"
+#include "FR_Route.h"
 
 namespace FR {
 
@@ -44,21 +48,10 @@ namespace FR {
 
 constexpr int       WEIGHT_CAP_KEY   = 26245;   // map_ritual_rite_additional_maps, runtime Stats row + 1 (1.0; 26381 on 0.5.5)
 
+// The Rite marker (record +0x58): 0.5.x line-map types. The game's rule never reads it and on PoE2
+// 1.0 the host's field reads 0 on every map; kept for the debug overlay only, never for routing.
 constexpr uint32_t  MARKER_PROLIF    = 0x461;   // historical; reward maps span several markers
-constexpr uint32_t  MARKER_NONREWARD = 0x47B;   // line map type that does NOT display a foretold reward
-
-constexpr int A4_MAX     = 4;
-constexpr int A3_HARDMAX = 16;
-
-struct Grid {
-    int x = 0, y = 0;
-    bool operator==(const Grid& o) const { return x == o.x && y == o.y; }
-    bool nonzero() const { return x != 0 || y != 0; }
-};
-inline uint64_t GridKey(int x, int y) {
-    return (static_cast<uint64_t>(static_cast<uint32_t>(x)) << 32) | static_cast<uint32_t>(y);
-}
-inline uint64_t GridKey(const Grid& g) { return GridKey(g.x, g.y); }
+constexpr uint32_t  MARKER_NONREWARD = 0x47B;   // 0.5.x: line map type that does NOT display a foretold reward
 
 // screen_x = ax*grid_x + bx ; screen_y = ay*grid_y + by ; icon size (w,h) const per zoom.
 struct AtlasTransform {
@@ -86,8 +79,6 @@ inline bool FitLinear(const std::vector<double>& g, const std::vector<double>& s
     }
     return true;
 }
-
-struct ConnEntry { Grid key; std::vector<Grid> neighbors; };
 
 struct NodeInfo {
     Grid      grid;
@@ -165,14 +156,31 @@ public:
         auto _c0 = std::chrono::steady_clock::now();
         BuildConnCache();
         perfConnMs = FR::MsSince(_c0);
-        // per-line caches: path cap (per line) and markers (per grid, stable; they
-        // accumulate as you pan and reset only when the line changes).
+        // per-line caches: path cap (per line), markers, biomes and map types (per grid, stable;
+        // they accumulate as you pan and reset only when the line changes).
         if (m_snap.lineSeed != 0 && (!m_haveCache || m_snap.lineSeed != m_cacheSeed)) {
-            m_pathCapCache = std::clamp(Weight(WEIGHT_CAP_KEY) + 5, 1, A3_HARDMAX);
+            m_pathCapCache = 5;
+            m_pathCapRead = false;
             m_markerCache.clear();
             m_biomeCache.clear();
+            m_typeCache.clear();
+            m_typePending.clear();
+            m_rowOffset = -1;                                  // checked against the names again on a new line
+            m_nextCalibration = std::chrono::steady_clock::time_point{};
             m_cacheSeed = m_snap.lineSeed;
             m_haveCache = true;
+        }
+        // The game's cap is 5 + the SUM of every raw row of the additional-maps stat. It is taken
+        // from the first non-empty weights read of the line: an empty read (the server data not
+        // resolved yet) leaves 5 standing for this tick only, never for the whole line.
+        if (!m_pathCapRead) {
+            const std::vector<PluginSDK::AtlasWeight> rows = m_ctx->Atlas.Weights();
+            if (!rows.empty()) {
+                int32_t extra = 0;
+                for (const auto& w : rows) if (w.key == WEIGHT_CAP_KEY) extra += w.value;
+                m_pathCapCache = std::clamp(extra + 5, 1, A3_HARDMAX);
+                m_pathCapRead = true;
+            }
         }
         m_snap.pathCap = m_pathCapCache;
 
@@ -266,6 +274,8 @@ public:
 
         perfSelMs = FR::MsSince(_s0);
 
+        RefreshMapTypes(nodes);
+
         perfNodeCount     = (int)m_snap.nodes.size();
         perfConnCount     = (int)m_connCache.size();
         perfRevealedCount = (int)m_snap.revealedA.size();
@@ -278,17 +288,22 @@ public:
     const std::map<uint64_t, ConnEntry>& Conn() const { return m_connCache; }
 
     static std::vector<Grid> SortedNeighbors(const ConnEntry& anchor, const std::vector<Grid>& excluded) {
-        std::vector<Grid> v;
-        for (const Grid& g : anchor.neighbors) {
-            bool drop = false;
-            for (const Grid& ex : excluded) if (ex == g) { drop = true; break; }
-            if (!drop) v.push_back(g);
-        }
-        std::sort(v.begin(), v.end(), [](const Grid& a, const Grid& b) {
-            if (a.x != b.x) return a.x < b.x; return a.y < b.y;
-        });
-        return v;
+        return FR::SortedNeighbors(anchor, excluded);
     }
+
+    // A loaded map's EndgameMaps type (FR_MapType.h): kMapTypeRegular, another type, kMapTypeNoRow,
+    // or kMapTypeUnknown while the reading is not trusted (the caller falls back to the name list).
+    int MapType(uint64_t grid) const {
+        if (!m_typesTrusted) return kMapTypeUnknown;
+        auto it = m_typeCache.find(grid);
+        if (it != m_typeCache.end()) return static_cast<int>(it->second);
+        auto pt = m_typePending.find(grid);
+        return pt != m_typePending.end() ? static_cast<int>(pt->second) : kMapTypeUnknown;
+    }
+    enum class MapTypeState { NotCalibrated, Trusted, Refused };
+    MapTypeState TypeState() const { return m_typeState; }
+    int TypeRowOffset() const { return m_rowOffset; }
+    int TypedMapCount() const { return static_cast<int>(m_typeCache.size()); }
 
     // ---- OFFLINE reward calc (NO injection): bit-exact reimplementation in FR_Calc.h.
     // Reads the live eligibility weights (the v57 data the game builds server-side),
@@ -332,13 +347,11 @@ public:
         return true;
     }
 
-    // Deduped reward ids OBTAINABLE on this line: every distinct g(lineSeed,a3,a4) over
-    // a3 in [1..a3max], a4 in [0..a4max]. In-game a4 is NOT a 0..4 neighbour rank — it is a
-    // reveal-running-index that grows with a3 (CE-proven: g(5,*) hit the live reward at a4=6/8/11/14),
-    // so a4max must be wide (~40) to cover the obtainable set. a3max should be the line's pathCap
-    // (deeper isn't reachable). Map exclusions (completed/biome) constrain ROUTING, not the reward
-    // space, so they don't apply here. One bulk weights read. Exact for the first ring; approximate at
-    // depth (the reward fn diverges from the live game for deep multi-anchor reveals).
+    // Deduped reward ids over a3 in [1..a3max], a4 in [0..a4max] (unused; kept with the dormant
+    // obtainable list). A 0.5.x observation read deep live rewards at a4 = 6/8/11/14, a "running
+    // index"; on PoE2 1.0 the game's own code and a live pick-by-pick check (2026-12-16) give a4 =
+    // the 0..4 neighbour rank on every step of a route the game accepts (FR_Route.h), so the old
+    // misses were most likely routes the game would not have allowed.
     bool EnumerateObtainableRewards(uint32_t lineSeed, int a3max, int a4max,
                                     std::vector<std::string>& outIds) const {
         outIds.clear();
@@ -361,15 +374,69 @@ public:
     }
 
 private:
-    // The game sums every raw row for a stat before deriving the path cap. Two
-    // separate +1 sources must therefore allow START plus six reward maps.
-    int32_t Weight(int32_t key) const {
-        if (!m_ctx) return 0;
-        int32_t value = 0;
-        for (const auto& w : m_ctx->Atlas.Weights())
-            if (w.key == key) value += w.value;
-        return value;
+    static std::wstring Utf8ToWide(const std::string& s) {
+        if (s.empty()) return {};
+        const int n = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+        if (n <= 0) return {};
+        std::wstring w(static_cast<size_t>(n), L'\0');
+        ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+        return w;
     }
+
+    // Map types for the loaded maps (FR_MapType.h). Calibrates the row offset on up to eight named
+    // maps (retried every 5 s while it fails), reads each map once, keeps a value after two equal
+    // readings, and trusts the whole set only while MapTypesPlausible holds for this tick's maps
+    // and offered set; a refused set is dropped and calibrated again.
+    void RefreshMapTypes(const std::vector<PluginSDK::AtlasNode>& nodes) {
+        const MemRead rd = [this](uintptr_t a, void* b, size_t n) { return m_ctx->Memory.Read(a, b, n); };
+        const auto now = std::chrono::steady_clock::now();
+        if (m_rowOffset < 0) {
+            m_typesTrusted = false;
+            if (now < m_nextCalibration) return;
+            std::vector<std::pair<uintptr_t, std::wstring>> samples;
+            const size_t step = (std::max)(static_cast<size_t>(1), nodes.size() / 8);
+            for (size_t i = 0; i < nodes.size() && samples.size() < 8; i += step) {
+                if (!nodes[i].uiAddress) continue;
+                std::wstring w = Utf8ToWide(m_ctx->Atlas.GetNodeName(nodes[i].uiAddress));
+                if (!w.empty()) samples.emplace_back(nodes[i].uiAddress, std::move(w));
+            }
+            if (samples.size() < 3) { m_typeState = MapTypeState::NotCalibrated; return; }   // too few named maps yet: next tick
+            m_nextCalibration = now + std::chrono::seconds(5);
+            m_rowOffset = CalibrateRowOffset(rd, samples);
+            if (m_rowOffset < 0) { m_typeState = MapTypeState::NotCalibrated; return; }
+            m_typeCache.clear();
+            m_typePending.clear();
+        }
+        MapTypeCheck check;
+        int withUi = 0;
+        for (const auto& n : nodes) {
+            if (!n.uiAddress) continue;
+            ++withUi;
+            const uint64_t gk = GridKey(n.gridX, n.gridY);
+            long long raw = kMapTypeUnknown;
+            auto it = m_typeCache.find(gk);
+            if (it != m_typeCache.end()) {
+                raw = it->second;
+            } else {
+                raw = ReadMapTypeRaw(rd, n.uiAddress, m_rowOffset);
+                if (raw != kMapTypeUnknown) {
+                    auto pt = m_typePending.find(gk);
+                    if (pt != m_typePending.end() && pt->second == raw) { m_typeCache[gk] = raw; m_typePending.erase(pt); }
+                    else m_typePending[gk] = raw;
+                }
+            }
+            NoteMapType(check, raw, m_snap.revealedA.count(gk) != 0);
+        }
+        m_typesTrusted = MapTypesPlausible(check);
+        m_typeState = m_typesTrusted ? MapTypeState::Trusted : MapTypeState::Refused;
+        if (!m_typesTrusted && withUi > 0) {   // a wrong offset or column, or nothing reads: start over in 5 s
+            m_rowOffset = -1;
+            m_typeCache.clear();
+            m_typePending.clear();
+            m_nextCalibration = now + std::chrono::seconds(5);
+        }
+    }
+
     void BuildConnCache() {
         m_connCache.clear();
         if (!m_ctx) return;
@@ -394,7 +461,15 @@ private:
     // grid -> biome id (static per map); filled by Update()'s detail pass, cleared with the marker
     // cache on line change. Feeds CachedBiome() for hover eligibility.
     std::unordered_map<uint64_t, int> m_biomeCache;
-    int m_pathCapCache = 6;
+    // grid -> map type (FR_MapType.h), kept after two equal readings; cleared on line change.
+    std::unordered_map<uint64_t, long long> m_typeCache;
+    std::unordered_map<uint64_t, long long> m_typePending;   // one reading so far
+    int  m_rowOffset = -1;                                    // node -> EndgameMaps row offset (calibrated)
+    bool m_typesTrusted = false;
+    MapTypeState m_typeState = MapTypeState::NotCalibrated;
+    std::chrono::steady_clock::time_point m_nextCalibration{};
+    int  m_pathCapCache = 5;
+    bool m_pathCapRead = false;                               // the cap came from a non-empty weights read
     uint32_t m_cacheSeed = 0;
     bool m_haveCache = false;
 };

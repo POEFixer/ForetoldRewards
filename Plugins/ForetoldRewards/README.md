@@ -7,9 +7,14 @@ price service, so you can plan which route to take before you run it.
 ## What It Does
 
 - Reads the atlas through the host (`ctx->Atlas`: nodes, connections, selection) and
-  computes each foretold reward on display from the line seed and the game's own reward
-  pool. The near steps of a route match the game exactly; deep steps are estimates,
-  shown with `~`, and a reward the game has already revealed replaces the estimate.
+  computes each foretold reward from the line seed and the game's own reward pool, the
+  way the game does.
+- Plans routes by the game's own rules for the Rite line: each map next to the previous
+  one, regular maps only (no unique maps, towers, citadels, hideouts, Conquerors sites
+  or Recruitment Outposts), never a completed map, and only routes the game lets you
+  finish. Maps you already picked in the game are kept: planning continues from them.
+  A character's first Rite line, which the game limits to its quest maps, is not modelled.
+- **Find best path** lists the 100 most valuable routes, best first.
 - Lists the rewards per map in its window, or on hover over a map node (Hover mode).
 - Prices every reward with the host's price service (league and source are chosen in
   POEFixer Settings -> Prices).

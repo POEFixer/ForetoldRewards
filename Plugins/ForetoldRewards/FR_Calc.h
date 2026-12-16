@@ -41,7 +41,9 @@
 // Stats row + 1). RitualAtlasLineMods matched row by row against 25.11.2026: same 67 rows in
 // the same order, same weights, Mod Ids, Mod2 Ids, condition stat and Mod stat Ids; only the
 // rewardStatRid values moved (Stat1 rows). Stat1 and Mods.Families still make the same 47
-// groups (tools/foretold_pool_check.py). Not yet confirmed live in v57 (servers closed).
+// groups (tools/foretold_pool_check.py). Confirmed live on 1.0.0.4.3 (2026-12-16): v57 holds 25808 = 1,
+// 26245 = 1 (the game's "Select 6 maps") and 26246 = 20, and the rewards the game showed at a3 = 3
+// and 4 are this calculator's (test/test_route.cpp).
 #pragma once
 
 #include <cstdint>

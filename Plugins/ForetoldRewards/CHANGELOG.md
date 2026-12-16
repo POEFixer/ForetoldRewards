@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.8
+
+- Routes follow the game's own rule for the Rite line in Path of Exile 2 1.0: a route only goes through regular maps. Recruitment Outposts, Conquerors sites, Precipice, unique maps, towers, citadels, gateways and other special maps were planned as steps the game would not let you select. The plugin now reads each map's type from the game and never plans them, in every game language.
+- A map that has not loaded on the atlas yet is no longer planned as a step.
+- When you have already picked maps in the game, a lock, Search or Find best path plans the rest of the line from your picks. Before, it planned a new full route from the map the game offers next: too long, sometimes back over a map you had picked, and with the wrong rewards. Routes that no longer start with your picks are dimmed, and a note asks you to plan again. After a pick, Ctrl+Alt locks the next map, and the window and the hover hint say so.
+- Find best path lists the 100 most valuable routes, best first, instead of only the routes tied for the top value (usually one to three).
+- A note tells when routes stop at the edge of the part of the atlas that is loaded, so you can zoom out and plan again.
+- The number of maps on a route no longer stays at five when the line's first read came before the game had its data.
+- The Performance tab shows whether the map types were read from the game.
+
 ## 1.0.7
 
 - Path of Exile 2 1.0: the rewards are worked out from the new game version's data again (which rewards a line can offer, how many maps a path may span and the chance of a second reward).

@@ -43,6 +43,8 @@
 #include "FR_PoolView.h"
 #include "FR_Search.h"
 #include "FR_Biomes.h"
+#include "FR_Route.h"
+#include "FR_SpecialMaps.h"
 
 using namespace PluginSDK;
 
@@ -142,6 +144,7 @@ constexpr int   CHAIN_STORE_CAP = 60000;    // max chains kept for display
 constexpr int   SEARCH_EXPLORE_CAP = 4000000; // search: DFS exploration backstop across all starts
 constexpr int   SEARCH_RESULT_CAP  = 3000;    // search: max matching chains kept
 constexpr int   SEARCH_BUDGET_MS   = 12000;   // search: wall-clock budget (ms)
+constexpr size_t BEST_PATH_KEEP    = 100;     // "Find best path": the most valuable routes kept, best first
 constexpr int   OB_EXPLORE_CAP     = 4000000; // obtainable list scan: DFS exploration backstop (>= search, for completeness)
 constexpr int   OB_BUDGET_MS       = 12000;   // obtainable list scan: wall-clock budget (ms) — matches search
 constexpr int   OB_SETTLE_MS       = 1000;    // wait for the loaded-start set to stop growing before a (re)scan
@@ -350,7 +353,10 @@ private:
         std::map<uint64_t, FR::ConnEntry>       conn;
         std::unordered_map<uint64_t, uint32_t>  marker;
         std::unordered_map<uint64_t, uintptr_t> uiPtr;
-        std::unordered_set<uint64_t>            excluded;     // grids excluded by state (completed) or biome
+        std::unordered_map<uint64_t, int>       mapType;      // FR::kMapType* per loaded map (Core::MapType)
+        std::unordered_map<uint64_t, int>       mapState;     // UI map state per loaded map, read fresh at kick time
+        std::unordered_set<uint64_t>            excluded;     // grids in a biome the user excluded (never a step)
+        std::vector<uint64_t>                   prefix;       // maps already picked in the game (selVecB, pick order)
         std::unordered_set<std::string>         exclExact;    // excluded map names (exact)
         std::vector<std::string>                exclContains; // excluded name substrings
         bool                                    search = false;  // search mode: loop `starts`, keep chains matching `terms`
@@ -359,7 +365,7 @@ private:
         bool                                    append = false;   // true => merge results into existing chains (live scan of NEW starts)
         std::vector<std::string>                terms;           // folded reward search terms (any-match; FR::ParseSearchTerms)
         std::unordered_set<std::string>         matchIds;        // catalog rewards whose label (program language or English) holds a term: resolved on the drawing thread
-        std::vector<uint64_t>                   starts;          // candidate start grids (purple, not excluded)
+        std::vector<uint64_t>                   starts;          // with no prefix: START grids (purple, not excluded); with one: the offered next picks
         std::unordered_set<uint64_t>            purple;          // selVecA (revealed Rite maps): the authoritative reward-map set for the DFS — record markers are unreliable when the atlas is opened in-map via the crown
     };
 
@@ -549,16 +555,54 @@ private:
         return it != m.end() ? it->second : UiState{};
     }
 
-    // Routing classification for one loaded map (values from a fresh kick-time UI-state pass).
-    //   exNode  = excluded as a mid-path reward NODE (completed OR any excluded biome).
-    //   startOk = NOT blocked from being a START (not completed, and not excluded by a NON-Breach biome).
-    // SPECIAL CASE (Breach Stronghold, biome 9): node-excluded but still allowed as a START when
+    // The user's routing preferences for one loaded map (values from a fresh kick-time UI-state pass).
+    //   biomeExcl = in a biome the user excluded: never a step after the START.
+    //   startOk   = may be a START (not completed, and not excluded by a NON-Breach biome).
+    // SPECIAL CASE (Breach Stronghold, biome 9): step-excluded but still allowed as a START when
     // revealed (purple) — the only biome with this asymmetry. Every other excluded biome blocks both.
-    void ClassifyMapForRouting(const UiState& u, bool& exNode, bool& startOk) const {
+    // The game's own rule (regular map, not completed, loaded) is FR::GameAllowsStep in the worker.
+    void ClassifyMapForRouting(const UiState& u, bool& biomeExcl, bool& startOk) const {
         bool completed = (u.mapState & MAPSTATE_COMPLETED) != 0;
-        bool biomeExcl = !m_exclBiomes.empty() && m_exclBiomes.count(u.biome) != 0;
-        exNode  = completed || biomeExcl;
+        biomeExcl = !m_exclBiomes.empty() && m_exclBiomes.count(u.biome) != 0;
         startOk = !completed && !(biomeExcl && u.biome != BIOME_BREACH_STRONGHOLD);
+    }
+
+    // Everything the worker needs about the loaded maps, read on the drawing thread at kick time:
+    // markers and UI addresses, map types (Core), fresh map states and biomes, the user's biome
+    // exclusions, the player's picks so far, and the candidates for the first planned map. With no
+    // pick yet they are the offered STARTs the user may start from; after a pick they are the maps
+    // the game offers next (selVecA then holds exactly those). `skip`: candidates already scanned.
+    void FillMaps(WorkerInput& in, const FR::AtlasSnapshot& snap, const std::unordered_set<uint64_t>* skip) {
+        for (const FR::Grid& g : snap.selectedB) in.prefix.push_back(FR::GridKey(g));
+        const bool picking = !in.prefix.empty();
+        auto uiStates = ReadUiStates();   // fresh biome/map-state (one transient pass)
+        for (const auto& n : snap.nodes) {
+            uint64_t k = FR::GridKey(n.grid);
+            in.marker[k] = n.marker;
+            in.uiPtr[k]  = n.uiPtr;
+            if (!n.uiPtr) continue;
+            const UiState u = UiStateOf(uiStates, k);
+            in.mapState[k] = u.mapState;
+            in.mapType[k]  = m_core.MapType(k);
+            bool biomeExcl = false, startOk = false;
+            ClassifyMapForRouting(u, biomeExcl, startOk);
+            if (biomeExcl) in.excluded.insert(k);
+            if (!snap.revealedA.count(k) || (skip && skip->count(k))) continue;
+            if (picking ? !biomeExcl : startOk) in.starts.push_back(k);
+        }
+    }
+
+    // Whether a candidate's routes are complete now: it has its own adjacency entry, or it is the
+    // line's last map (nothing is planned past it). A candidate without either is planned (its
+    // branch counts toward the "zoom out" note) but not marked searched, so the live append plans
+    // it again once its region loads.
+    static bool Plannable(const WorkerInput& in, uint64_t k) {
+        return in.conn.count(k) != 0 || in.pathCap - static_cast<int>(in.prefix.size()) <= 1;
+    }
+    static bool SamePicks(const std::vector<uint64_t>& a, const std::vector<FR::Grid>& b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) if (a[i] != FR::GridKey(b[i])) return false;
+        return true;
     }
 
     bool IsEligible(uint64_t grid) {   // any revealed Rite map (selVecA "purple"), not excluded (name/biome)
@@ -572,8 +616,11 @@ private:
         if (!snap.revealedA.count(grid)) return false;
         if (NameExcludedIn(NameOf(FromKey(grid)), m_exclExact, m_exclContains)) return false;
         int biome = m_core.CachedBiome(grid);   // static per map; filled by Core's detail passes
-        if (!m_exclBiomes.empty() && m_exclBiomes.count(biome) && biome != BIOME_BREACH_STRONGHOLD)
-            return false;   // Breach Stronghold may still START a path (node-excluded, start-allowed)
+        // Breach Stronghold may still START a path (step-excluded, start-allowed); once the player has
+        // picked maps, an offered map is a step, so every excluded biome blocks it.
+        if (!m_exclBiomes.empty() && m_exclBiomes.count(biome) &&
+            (biome != BIOME_BREACH_STRONGHOLD || !snap.selectedB.empty()))
+            return false;
         return true;
     }
 
@@ -797,6 +844,14 @@ private:
                                       { "nodes", Num("%.3f", m_core.perfNodesMs) }, { "sel", Num("%.3f", m_core.perfSelMs) } }));
         Show(TrF("perf_core_counts", { { "nodes", std::to_string(m_core.perfNodeCount) }, { "conn", std::to_string(m_core.perfConnCount) },
                                        { "revealed", std::to_string(m_core.perfRevealedCount) } }));
+        {
+            const auto ts = m_core.TypeState();
+            const char* state = ts == FR::Core::MapTypeState::Trusted ? Tr("perf_map_types_trusted")
+                              : ts == FR::Core::MapTypeState::Refused ? Tr("perf_map_types_refused")
+                              : Tr("perf_map_types_not_found");
+            Show(TrF("perf_map_types", { { "state", state }, { "offset", Num("0x%X", m_core.TypeRowOffset() < 0 ? 0 : m_core.TypeRowOffset()) },
+                                         { "count", std::to_string(m_core.TypedMapCount()) } }));
+        }
         Note(Tr("perf_core_note"));
 
         ImGui::SeparatorText(Tr("perf_section_worker"));
@@ -849,21 +904,8 @@ private:
         in.conn      = m_core.Conn();                       // copy (worker owns its data)
         in.exclExact    = m_exclExact;
         in.exclContains = m_exclContains;
-        auto uiStates = ReadUiStates();   // fresh biome/map-state at lock time (one transient pass)
-        for (const auto& n : snap.nodes) {
-            uint64_t k = FR::GridKey(n.grid);
-            in.marker[k] = n.marker;
-            in.uiPtr[k]  = n.uiPtr;
-            // exclude (read fresh on the render thread at lock): completed ("Map Attempted") via
-            // the map-state bit, or an excluded biome. Names are handled in the DFS.
-            if (in.conn.count(k) && n.uiPtr) {   // edge-graph maps: mark completed / biome-excluded so the DFS won't path THROUGH them
-                UiState u = UiStateOf(uiStates, k);
-                bool ex = (u.mapState & MAPSTATE_COMPLETED) != 0;
-                if (!ex && !m_exclBiomes.empty())
-                    ex = m_exclBiomes.count(u.biome) != 0;
-                if (ex) in.excluded.insert(k);
-            }
-        }
+        FillMaps(in, snap, nullptr);   // the locked map is the only candidate: in.starts is not used
+        m_planPrefix = in.prefix;
         uint64_t gen = m_curGen.fetch_add(1) + 1;
         { std::lock_guard<std::mutex> lk(m_jobMutex); m_job = std::move(in); m_jobGen = gen; m_jobPending = true; m_routeWaiting.store(true, std::memory_order_relaxed); }
         m_jobCv.notify_one();
@@ -898,17 +940,8 @@ private:
         m_searchMatch = MatchSearch(FR::ParseSearchTerms(termsRaw));
         in.terms    = m_searchMatch.terms;
         in.matchIds = m_searchMatch.all;
-        auto uiStates = ReadUiStates();   // fresh biome/map-state at search time (one transient pass)
-        for (const auto& n : snap.nodes) {
-            uint64_t k = FR::GridKey(n.grid);
-            in.marker[k] = n.marker;
-            in.uiPtr[k]  = n.uiPtr;
-            if (in.conn.count(k) && n.uiPtr) {   // edge-graph maps: mark completed / biome-excluded so the DFS won't path THROUGH them
-                bool exNode, startOk; ClassifyMapForRouting(UiStateOf(uiStates, k), exNode, startOk);
-                if (exNode) in.excluded.insert(k);                          // completed/excluded-biome: not a mid-path node
-                if (startOk && snap.revealedA.count(k)) in.starts.push_back(k);   // purple + start-eligible (Breach may START)
-            }
-        }
+        FillMaps(in, snap, nullptr);   // starts: the offered STARTs, or the offered next picks after a pick
+        m_planPrefix = in.prefix;
         m_searchTotal.store((int)in.starts.size());
         m_searchProgress.store(0);
         m_searchTermsDisplay = bestValue ? std::string() : termsRaw;
@@ -916,7 +949,7 @@ private:
         m_searchSession     = !bestValue && !oneShot;   // best-value / per-reward Path are one-shot (no live-append)
         m_searchedStarts.clear();
         m_chainKeys.clear();
-        for (uint64_t s : in.starts) m_searchedStarts.insert(s);   // initial pass covers these
+        for (uint64_t s : in.starts) if (Plannable(in, s)) m_searchedStarts.insert(s);   // initial pass covers these
         m_appendPending = false;
         uint64_t gen = m_curGen.fetch_add(1) + 1;
         { std::lock_guard<std::mutex> lk(m_jobMutex); m_job = std::move(in); m_jobGen = gen; m_jobPending = true; m_routeWaiting.store(true, std::memory_order_relaxed); }
@@ -934,15 +967,19 @@ private:
         if (m_lockState == LockState::Computing) return;     // don't stack on a running job
         const auto& snap = m_core.Snap();
         if (!snap.valid || snap.lineSeed == 0 || snap.lineSeed != m_lockedSeed) return;
+        // The player picked maps since the search: its routes and new offered maps belong to
+        // different states of the line. Nothing is appended; the window asks to plan again.
+        if (!SamePicks(m_planPrefix, snap.selectedB)) return;
         // Cheap early-out (this runs every Update tick now): only build a job when a NEW purple start
         // has actually loaded (in the edge graph, not yet searched). Pure hash lookups, no memory
         // reads -> safe to run per tick; the costly MapState scan below only runs when there IS new work.
         {
             const auto& conn = m_core.Conn();
+            const bool lastMap = snap.pathCap - static_cast<int>(snap.selectedB.size()) <= 1;
             bool hasNew = false;
             for (const auto& n : snap.nodes) {
                 uint64_t k = FR::GridKey(n.grid);
-                if (n.uiPtr && conn.count(k) && snap.revealedA.count(k) && !m_searchedStarts.count(k)) { hasNew = true; break; }
+                if (n.uiPtr && (conn.count(k) || lastMap) && snap.revealedA.count(k) && !m_searchedStarts.count(k)) { hasNew = true; break; }
             }
             if (!hasNew) return;
         }
@@ -953,18 +990,9 @@ private:
         in.exclExact = m_exclExact; in.exclContains = m_exclContains;
         in.terms    = m_searchMatch.terms;   // the session's match, recorded when the search started
         in.matchIds = m_searchMatch.all;
-        auto uiStates = ReadUiStates();   // fresh biome/map-state (only runs when NEW starts exist — after the early-out above)
-        for (const auto& n : snap.nodes) {
-            uint64_t k = FR::GridKey(n.grid);
-            in.marker[k] = n.marker; in.uiPtr[k] = n.uiPtr;
-            if (in.conn.count(k) && n.uiPtr) {   // edge-graph maps: mark completed / biome-excluded so the DFS won't path THROUGH them
-                bool exNode, startOk; ClassifyMapForRouting(UiStateOf(uiStates, k), exNode, startOk);
-                if (exNode) in.excluded.insert(k);
-                if (startOk && snap.revealedA.count(k) && !m_searchedStarts.count(k)) in.starts.push_back(k);
-            }
-        }
+        FillMaps(in, snap, &m_searchedStarts);   // only runs when NEW starts exist (the early-out above)
         if (in.starts.empty()) return;                         // nothing new loaded
-        for (uint64_t s : in.starts) m_searchedStarts.insert(s);
+        for (uint64_t s : in.starts) if (Plannable(in, s)) m_searchedStarts.insert(s);
         uint64_t gen = m_curGen.fetch_add(1) + 1;
         // NOTE: do NOT set m_routeWaiting here. A live-search APPEND is background work (fires as maps
         // load), not a user click. Setting m_routeWaiting made the background obtainable scan ABORT on
@@ -991,16 +1019,8 @@ private:
         in.pathCap   = snap.pathCap;
         in.conn      = m_core.Conn();
         in.exclExact = m_exclExact; in.exclContains = m_exclContains;
-        auto uiStates = ReadUiStates();   // fresh biome/map-state at scan-kick time (one transient pass)
-        for (const auto& n : snap.nodes) {
-            uint64_t k = FR::GridKey(n.grid);
-            in.marker[k] = n.marker; in.uiPtr[k] = n.uiPtr;
-            if (in.conn.count(k) && n.uiPtr) {
-                bool exNode, startOk; ClassifyMapForRouting(UiStateOf(uiStates, k), exNode, startOk);
-                if (exNode) in.excluded.insert(k);
-                if (startOk && snap.revealedA.count(k)) in.starts.push_back(k);
-            }
-        }
+        FillMaps(in, snap, nullptr);
+        if (!in.prefix.empty()) in.starts.clear();   // the obtainable set is a whole-line view: no picks yet
         if (in.starts.empty()) { m_obScanConnMax = m_obScanConnInFlight; return; }   // no starts at this size -> mark handled, don't spin
         uint64_t gen = m_obGen.fetch_add(1) + 1;
         { std::lock_guard<std::mutex> lk(m_jobMutex); m_obJob = std::move(in); m_obJobGen = gen; m_obJobPending = true; }
@@ -1061,6 +1081,7 @@ private:
         m_chains.clear(); m_selectedChains.clear(); m_selAnchor = -1; m_shownDirty = true;
         m_searchSession = false; m_appendPending = false;
         m_searchedStarts.clear(); m_chainKeys.clear();
+        m_planPrefix.clear(); m_cutAtEdge = 0;
         { std::lock_guard<std::mutex> lk(m_resultMutex); m_resultReady = false; }
     }
 
@@ -1083,6 +1104,7 @@ private:
     void PollResult() {
         std::lock_guard<std::mutex> lk(m_resultMutex);
         if (m_resultReady && m_resultGen == m_curGen.load()) {
+            m_cutAtEdge = m_resultAppend ? m_cutAtEdge + m_resultCut : m_resultCut;
             if (m_resultAppend) {
                 for (auto& ch : m_resultChains) {
                     std::string key = ChainKey(ch);
@@ -1166,7 +1188,9 @@ private:
         if (!tableOk) {
             // The Atlas service resolves the panel internally (stateless, worker-thread safe);
             // an unresolvable panel yields empty weights -> ComputeRewardTable returns false.
-            tableOk = m_core.ComputeRewardTable(job.lineSeed, job.pathCap, table);
+            // Every a3 the line can have (the cap may rise once the weights read in): the table
+            // is cached per line, so it must not be cut at the cap seen at the first job.
+            tableOk = m_core.ComputeRewardTable(job.lineSeed, FR::A3_HARDMAX, table);
             if (tableOk) {
                 std::lock_guard<std::mutex> lk(m_resultMutex);
                 m_tableCache = table; m_tableCacheSeed = job.lineSeed; m_tableCacheOk = true;
@@ -1188,45 +1212,54 @@ private:
         // 2) enumerate chains
         std::vector<Chain> chains;
         std::unordered_set<std::string> rewardIds;   // every reward id appearing in an emitted chain
-        BuildChains(job, table, tableOk, chains, &rewardIds);
+        int cut = 0;                                 // branches cut at the loaded edge of the atlas
+        BuildChains(job, table, tableOk, chains, &rewardIds, &cut);
         if (stale()) return;
 
         // 3) publish
         { std::lock_guard<std::mutex> lk(m_resultMutex);
           m_resultChains = std::move(chains); m_resultGen = gen; m_resultReady = true;
-          m_resultAppend = job.append; m_resultRewardIds = std::move(rewardIds); }
+          m_resultAppend = job.append; m_resultRewardIds = std::move(rewardIds); m_resultCut = cut; }
+    }
+
+    // The worker's map-name lookup: each unique grid resolved once per job ("(x,y)" when unresolved).
+    struct NameLookup {
+        const WorkerInput& in;
+        FR::Core& core;
+        std::unordered_map<uint64_t, std::string> cache;
+        const std::string& operator()(uint64_t k) {
+            auto c = cache.find(k);
+            if (c != cache.end()) return c->second;
+            auto it = in.uiPtr.find(k);
+            std::string nm = (it != in.uiPtr.end()) ? core.NodeName(it->second) : "";
+            if (nm.empty()) { FR::Grid g = FromKey(k); char b[32]; std::snprintf(b, sizeof(b), "(%d,%d)", g.x, g.y); nm = b; }
+            return cache.emplace(k, std::move(nm)).first->second;
+        }
+    };
+
+    // May the planned route step onto map k (any map after the START)? The game's rule: the map is
+    // loaded (in the atlas node list with a UI element), regular (EndgameMaps type 0; while the type
+    // reading is not trusted, not a special map by name) and not completed. Then the user's own
+    // exclusions: biome (in.excluded) and the map name list. The Rite marker plays no part: the game
+    // never reads it, and on PoE2 1.0 the host's marker field reads 0 everywhere.
+    static bool StepAllowed(const WorkerInput& in, NameLookup& nameOf, uint64_t k) {
+        auto ui = in.uiPtr.find(k);
+        if (ui == in.uiPtr.end() || !ui->second) return false;
+        auto ty = in.mapType.find(k);
+        auto ms = in.mapState.find(k);
+        const int type  = ty != in.mapType.end() ? ty->second : FR::kMapTypeUnknown;
+        const int state = ms != in.mapState.end() ? ms->second : 0;
+        if (!FR::GameAllowsStep(type, state, [&] { return FR::IsSpecialMapName(nameOf(k)); })) return false;
+        if (in.excluded.count(k)) return false;
+        return !NameExcludedIn(nameOf(k), in.exclExact, in.exclContains);
     }
 
     void BuildChains(const WorkerInput& in, const std::vector<std::vector<FR::Reward>>& table,
                      bool tableOk, std::vector<Chain>& out,
-                     std::unordered_set<std::string>* outIds = nullptr) {
+                     std::unordered_set<std::string>* outIds = nullptr, int* cutAtEdge = nullptr) {
         ScopedT _t(m_prof.buildChains);
-        auto markerOf = [&](uint64_t k) -> uint32_t {
-            auto it = in.marker.find(k); return it != in.marker.end() ? it->second : 0;
-        };
-        auto isReward = [&](uint64_t k) {
-            // Traverse every connected map; skip ONLY a confirmed non-reward (marker == 0x47B).
-            // The edge graph (connTable / selVecA edges) already constrains traversal to the Rite line,
-            // so it is the authoritative connectivity. We must NOT additionally require:
-            //   - a positive reward marker -> skipped marker-0 neighbours ("explored 1 node, 0 chains");
-            //   - purple/selVecA membership -> far too narrow: a Rite path threads through non-revealed
-            //     maps (CE-verified: Sinter Rift's purple component is only 2 maps, but its edge-connected
-            //     line is 60+; the in-map/crown markers read 0x30000691 / 0x100009xx, none == 0x47B).
-            return markerOf(k) != FR::MARKER_NONREWARD;
-        };
-        std::unordered_map<uint64_t, std::string> nameCache;   // resolve each unique grid once
-        auto nameOf = [&](uint64_t k) -> std::string {
-            auto cached = nameCache.find(k);
-            if (cached != nameCache.end()) return cached->second;
-            auto it = in.uiPtr.find(k);
-            std::string nm = (it != in.uiPtr.end()) ? m_core.NodeName(it->second) : "";
-            if (nm.empty()) { FR::Grid g = FromKey(k); char b[32]; std::snprintf(b, sizeof(b), "(%d,%d)", g.x, g.y); nm = b; }
-            nameCache[k] = nm;
-            return nm;
-        };
-        // Raw reward ids for a step -> the chain's nodes (labelled on the drawing thread) and the
-        // outIds union, so every reward a displayed route contains is guaranteed to appear in the
-        // "obtainable this line" table.
+        NameLookup nameOf{ in, m_core, {} };
+        // Raw reward ids for a step (a3 = maps picked before it, a4 = its rank; -1 = not derivable).
         auto rewardIdsAt = [&](int a3, int a4) -> std::vector<std::string> {
             if (!tableOk || a3 < 1 || a3 >= (int)table.size() || a4 < 0 || a4 > FR::A4_MAX) return {};
             return table[a3][a4].mods;
@@ -1234,11 +1267,10 @@ private:
         // Total chaos value of a step's reward(s) — for the "most valuable path" ranking (bestValue).
         // Unpriceable rewards normally count as 0; "Very Rare Unique" instead gets a fixed POTENTIAL
         // placeholder (FR::PotentialChaos) so routes that yield it aren't ignored by "Find best path".
-        auto rewardValue = [&](int a3, int a4) -> double {
-            if (!tableOk || a3 < 1 || a3 >= (int)table.size() || a4 < 0 || a4 > FR::A4_MAX) return 0.0;
+        auto rewardValue = [&](const std::vector<std::string>& ids) -> double {
             double div = ctx()->Prices.GetRates().divineInChaos;
             double v = 0.0;
-            for (const auto& m : table[a3][a4].mods) {
+            for (const auto& m : ids) {
                 FR::RewardPriceInfo pi = FR::PriceInfoFor(m);
                 if (pi.priceName && pi.priceName[0]) v += ctx()->Prices.LookupPrice(pi.priceName).chaos * (double)pi.qty;
                 else v += FR::PotentialChaos(m, div);   // unpriced "Very Rare Unique" -> ~20 div placeholder
@@ -1247,106 +1279,84 @@ private:
         };
         // True if a step's reward(s) include a "potential"-valued reward (Very Rare Unique) — drives
         // the "(incl. potential)" marker on the route total so the user knows it isn't a real price.
-        auto rewardPotential = [&](int a3, int a4) -> bool {
-            if (!tableOk || a3 < 1 || a3 >= (int)table.size() || a4 < 0 || a4 > FR::A4_MAX) return false;
-            for (const auto& m : table[a3][a4].mods) if (FR::IsPotentialValueReward(m)) return true;
+        auto rewardPotential = [&](const std::vector<std::string>& ids) -> bool {
+            for (const auto& m : ids) if (FR::IsPotentialValueReward(m)) return true;
             return false;
         };
-
-        std::vector<FR::Grid> path;
-        std::vector<double> rewVal;          // per-node reward chaos value (parallel to path); bestValue ranking
-        std::vector<bool>   rewPot;          // per-node "is potential placeholder" flag (parallel to path)
-        std::vector<std::vector<std::string>> rewIds;   // per-node reward ids (parallel to path) -> nodes + outIds union
-        long long bestCval = -1;             // best total chain value seen (centi-chaos), for bestValue mode
-        int explored = 0;
-        bool stop = false;
-        const int exploreCap = in.search ? SEARCH_EXPLORE_CAP : PATH_HARD_CAP;
-        const int resultCap  = in.search ? SEARCH_RESULT_CAP  : CHAIN_STORE_CAP;
+        const int resultCap = in.search ? SEARCH_RESULT_CAP : CHAIN_STORE_CAP;
         const auto t0 = std::chrono::steady_clock::now();
 
-        // search match: a chain is kept iff ANY reward (rewIds[1..]) matches ANY search term: a catalog
+        // A route's nodes with their rewards (the START and steps without a rank carry none).
+        auto makeChain = [&](const FR::Route& r) {
+            Chain ch; ch.reserve(r.size());
+            for (const auto& st : r) {
+                ChainNode nd; nd.grid = st.grid; nd.name = nameOf(st.grid);
+                nd.rewardIds = rewardIdsAt(st.a3, st.a4);
+                nd.value = rewardValue(nd.rewardIds);
+                nd.potential = rewardPotential(nd.rewardIds);
+                ch.push_back(std::move(nd));
+            }
+            return ch;
+        };
+        // search match: a chain is kept iff ANY reward (steps 1..) matches ANY search term: a catalog
         // reward through in.matchIds (its label in the program language or English, resolved on the
         // drawing thread), a reward the catalog does not know through its English fallback label.
-        auto matches = [&]() -> bool {
+        auto matches = [&](const FR::Route& r) -> bool {
             if (in.terms.empty()) return true;
-            for (size_t i = 1; i < rewIds.size(); ++i)
-                for (const auto& id : rewIds[i])
+            for (size_t i = 1; i < r.size(); ++i)
+                for (const auto& id : rewardIdsAt(r[i].a3, r[i].a4))
                     if (FR::RewardMatches(in.matchIds, in.terms, id)) return true;
             return false;
         };
-        auto emit = [&]() {
-            if ((int)out.size() >= resultCap) { stop = true; return; }
-            if (in.search && !matches()) return;
-            if (in.bestValue) {   // keep only the highest total-value chain(s); equal-value ties accumulate
+
+        FR::BestK<Chain> best(BEST_PATH_KEEP);
+        bool truncated = false;
+        FR::PlanRequest rq;
+        rq.conn = &in.conn;
+        rq.pathCap = in.pathCap;
+        rq.prefix = in.prefix;
+        rq.stepOk = [&](uint64_t k) { return StepAllowed(in, nameOf, k); };
+        rq.exploreCap = in.search ? SEARCH_EXPLORE_CAP : PATH_HARD_CAP;
+        // lock mode = the locked map; search mode = every offered candidate. A START the user's name
+        // list excludes is skipped in search mode (a locked START was chosen by hand).
+        if (!in.search) rq.next.push_back(in.startGrid);
+        else for (uint64_t s : in.starts)
+            if (!(in.prefix.empty() && NameExcludedIn(nameOf(s), in.exclExact, in.exclContains))) rq.next.push_back(s);
+        if (in.search && !in.append) m_searchTotal.store((int)rq.next.size());
+        int scanned = 0;
+        rq.keepGoing = [&]() {
+            if (!in.search) return true;
+            if (!in.append) m_searchProgress.store(scanned++);
+            auto el = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+            return el <= SEARCH_BUDGET_MS;
+        };
+        const FR::PlanStats st = FR::PlanRoutes(rq, [&](const FR::Route& r) -> bool {
+            if (in.search && !matches(r)) return true;
+            if (in.bestValue) {   // keep the BEST_PATH_KEEP most valuable routes, best first
                 long long cval = 0;
-                for (size_t i = 1; i < rewVal.size(); ++i) cval += std::llround(rewVal[i] * 100.0);
-                if (out.empty() || cval > bestCval) { out.clear(); bestCval = cval; }
-                else if (cval < bestCval) return;
+                for (size_t i = 1; i < r.size(); ++i) cval += std::llround(rewardValue(rewardIdsAt(r[i].a3, r[i].a4)) * 100.0);
+                if (best.Wants(cval)) best.Push(cval, makeChain(r));
+                return true;
             }
-            if (outIds) for (const auto& ids : rewIds) for (const auto& id : ids) if (!id.empty()) outIds->insert(id);
-            Chain ch; ch.reserve(path.size());
-            for (size_t i = 0; i < path.size(); ++i) {
-                ChainNode nd; nd.grid = FR::GridKey(path[i]); nd.name = nameOf(nd.grid); nd.rewardIds = rewIds[i]; nd.value = rewVal[i]; nd.potential = rewPot[i];
-                ch.push_back(std::move(nd));
-            }
-            out.push_back(std::move(ch));
-            if (!in.bestValue && (int)out.size() >= resultCap) stop = true;
-        };
-
-        // Only COMPLETE chains (START + pathCap-1 reward maps) are emitted; partial/dead-end chains
-        // are dropped (in-game you cannot realise a foretold reward unless the full path is buildable).
-        std::function<void()> dfs = [&]() {
-            if (stop) return;
-            if (explored >= exploreCap) { stop = true; return; }
-            ++explored;
-            if ((int)path.size() >= in.pathCap) { emit(); return; }     // full-length chain reached
-            auto cit = in.conn.find(FR::GridKey(path.back()));
-            if (cit == in.conn.end()) return;                           // dead end -> drop (incomplete)
-            // a4 = index in the anchor's neighbours sorted (x, then y), EXCLUDING already-selected
-            // anchors (= the path). Confirmed against the game: non-reward neighbours still occupy
-            // a slot, only selected anchors drop out. NOTE: the computed reward only matches the game
-            // at shallow depth — the reward fn carries internal state tied to the game's in-context
-            // call sequence and diverges at high a3, so deep values are "~" estimates and the real
-            // in-game label (once revealed) overrides them via RewardForDisplay.
-            std::vector<FR::Grid> sorted = FR::Core::SortedNeighbors(cit->second, path);
-            int a3 = (int)path.size();                                  // 1..(pathCap-1)
-            for (int r = 0; r < (int)sorted.size() && r <= FR::A4_MAX; ++r) {
-                uint64_t ck = FR::GridKey(sorted[r]);
-                if (!isReward(ck) || in.excluded.count(ck)) continue;
-                if (NameExcludedIn(nameOf(ck), in.exclExact, in.exclContains)) continue;
-                path.push_back(sorted[r]); rewVal.push_back(rewardValue(a3, r)); rewPot.push_back(rewardPotential(a3, r)); rewIds.push_back(rewardIdsAt(a3, r));
-                dfs();
-                path.pop_back(); rewVal.pop_back(); rewPot.pop_back(); rewIds.pop_back();
-                if (stop) return;
-            }
-        };
-
-        // lock mode = one start; search mode = every purple candidate start.
-        std::vector<uint64_t> starts = in.search ? in.starts : std::vector<uint64_t>{ in.startGrid };
-        for (size_t si = 0; si < starts.size() && !stop; ++si) {
-            uint64_t s = starts[si];
-            if (!(in.search && NameExcludedIn(nameOf(s), in.exclExact, in.exclContains))) {
-                path.assign(1, FromKey(s));
-                rewVal.assign(1, 0.0);
-                rewPot.assign(1, false);
-                rewIds.assign(1, std::vector<std::string>{});
-                dfs();
-            }
-            if (in.search) {
-                m_searchProgress.store((int)si + 1);
-                auto el = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-                if (el > SEARCH_BUDGET_MS) stop = true;
-            }
-        }
-        m_lastExplored.store(explored, std::memory_order_relaxed);
+            if ((int)out.size() >= resultCap) { truncated = true; return false; }
+            out.push_back(makeChain(r));
+            return true;
+        });
+        if (in.search && !in.append) m_searchProgress.store((int)rq.next.size());
+        if (in.bestValue)
+            for (auto& vc : best.TakeSorted()) out.push_back(std::move(vc.second));
+        if (outIds)
+            for (const auto& ch : out) for (const auto& nd : ch) for (const auto& id : nd.rewardIds) if (!id.empty()) outIds->insert(id);
+        if (cutAtEdge) *cutAtEdge = st.cutAtEdge;
+        m_lastExplored.store(st.explored, std::memory_order_relaxed);
         m_lastEmitted.store((int)out.size(), std::memory_order_relaxed);
-        if ((int)out.size() >= resultCap)
+        if (truncated)
             ctx()->Log.Info(in.search ? "[Foretold] search results truncated at cap" : "[Foretold] chain list truncated at cap");
         if (in.search) {   // diagnostic: compare against the OB scan log (same conn/starts => list must be a superset)
-            char lg[192];
-            std::snprintf(lg, sizeof(lg), "[Foretold] %s: conn=%d starts=%d purple=%d explored=%d emitted=%d",
-                          in.bestValue ? "bestpath" : "search", (int)in.conn.size(), (int)starts.size(),
-                          (int)in.purple.size(), explored, (int)out.size());
+            char lg[224];
+            std::snprintf(lg, sizeof(lg), "[Foretold] %s: conn=%d starts=%d purple=%d picked=%d explored=%d routes=%d emitted=%d cut=%d",
+                          in.bestValue ? "bestpath" : "search", (int)in.conn.size(), (int)rq.next.size(),
+                          (int)in.purple.size(), (int)in.prefix.size(), st.explored, st.routes, (int)out.size(), st.cutAtEdge);
             ctx()->Log.Info(lg);
         }
     }
@@ -1361,16 +1371,7 @@ private:
                                   bool tableOk, std::vector<std::string>& out, bool& aborted) {
         out.clear(); aborted = false;
         if (!tableOk || in.pathCap < 2 || in.pathCap > 60) return;
-        auto markerOf = [&](uint64_t k) -> uint32_t { auto it = in.marker.find(k); return it != in.marker.end() ? it->second : 0; };
-        auto isReward = [&](uint64_t k) { return markerOf(k) != FR::MARKER_NONREWARD; };
-        std::unordered_map<uint64_t, std::string> nameCache;
-        auto nameOf = [&](uint64_t k) -> std::string {
-            auto c = nameCache.find(k); if (c != nameCache.end()) return c->second;
-            auto it = in.uiPtr.find(k);
-            std::string nm = (it != in.uiPtr.end()) ? m_core.NodeName(it->second) : "";
-            if (nm.empty()) { FR::Grid g = FromKey(k); char b[32]; std::snprintf(b, sizeof(b), "(%d,%d)", g.x, g.y); nm = b; }
-            nameCache[k] = nm; return nm;
-        };
+        NameLookup nameOf{ in, m_core, {} };
 
         const int D = in.pathCap;                  // chain length (START + D-1 reward maps)
         const int R = FR::A4_MAX + 1;              // neighbour ranks 0..A4_MAX
@@ -1406,8 +1407,7 @@ private:
             for (int r = 0; r < (int)sorted.size() && r <= FR::A4_MAX; ++r) {
                 if (seen(a3, r) && !anyUnseenDeeper(a3 + 1)) continue;   // prune: nothing new down this branch
                 uint64_t ck = FR::GridKey(sorted[r]);
-                if (!isReward(ck) || in.excluded.count(ck)) continue;
-                if (NameExcludedIn(nameOf(ck), in.exclExact, in.exclContains)) continue;
+                if (!StepAllowed(in, nameOf, ck)) continue;   // the same step rule as BuildChains
                 path.push_back(sorted[r]); ranks.push_back(r);
                 dfs();
                 path.pop_back(); ranks.pop_back();
@@ -1537,8 +1537,8 @@ private:
                 auto it = snap.byGrid.find(hov);
                 uint32_t mk = (it != snap.byGrid.end()) ? it->second->marker : 0;
                 FR::Grid g = FromKey(hov);
-                char cb[112];
-                std::snprintf(cb, sizeof(cb), "HOVER  (%d, %d)   mk=0x%X   %s", g.x, g.y, mk,
+                char cb[128];
+                std::snprintf(cb, sizeof(cb), "HOVER  (%d, %d)   mk=0x%X   type=%d   %s", g.x, g.y, mk, m_core.MapType(hov),
                               snap.revealedA.count(hov) ? "PURPLE" : "not-purple");
                 ImDrawList* fdl = ImGui::GetForegroundDrawList();
                 ImVec2 ts = ImGui::CalcTextSize(cb);
@@ -1570,7 +1570,8 @@ private:
         if (!hov) return;
         if (IsEligible(hov)) {                   // only purple (selVecA) Rite reward maps can start a path
             DrawHighlightRing(hov, IM_COL32(190, 130, 255, 255));
-            DrawBox(mp, { NameOf(FromKey(hov)), Tr("hover_lock_hint") }, IM_COL32(190, 130, 255, 255));
+            const char* hint = m_core.Snap().selectedB.empty() ? Tr("hover_lock_hint") : Tr("hover_lock_next_hint");
+            DrawBox(mp, { NameOf(FromKey(hov)), hint }, IM_COL32(190, 130, 255, 255));
             if (comboEdge && m_core.Snap().lineSeed != 0) StartLock(hov);   // replaces the panel with this start
         }
     }
@@ -1616,6 +1617,8 @@ private:
             dl->AddRectFilled(ImVec2(p0.x + 3, p0.y + 3), ImVec2(p0.x + 13, p0.y + 13), sc, 2.0f);
             textX = p0.x + 18;
         }
+        // A route that no longer starts with the maps the player picked in the game is dimmed.
+        const bool follows = ChainFollowsPicks(ch);
         std::string route; for (size_t i = 0; i < ch.size(); ++i) { if (i) route += "  >  "; route += ch[i].name; }
         // total route value (sum of all reward values) so the user sees the route's total profit
         double cvChaos = 0.0; bool hasPotential = false;
@@ -1626,16 +1629,24 @@ private:
             route += "    | " + TrF("chain_total", { { "value", PriceApi::FormatPrice(tv, m_poolCurrency) } });
             if (hasPotential) route += std::string(" ") + Tr("chain_incl_potential");
         }
-        dl->AddText(ImVec2(textX, p0.y + 2), IM_COL32(235, 235, 245, 255), route.c_str());
+        dl->AddText(ImVec2(textX, p0.y + 2), follows ? IM_COL32(235, 235, 245, 255) : IM_COL32(120, 120, 130, 255), route.c_str());
         // Reward line: colour each reward by the priority of the search term it matches (term[0] =
         // most important -> hottest colour). Non-matching / beyond-12 rewards use the default colour.
         float rx = textX + 14, ry = p0.y + 2 + ImGui::GetTextLineHeight() + 2;
         for (size_t i = 1; i < ch.size(); ++i) {
             if (i > 1) { const char* sep = "  -  "; dl->AddText(ImVec2(rx, ry), IM_COL32(120, 120, 130, 255), sep); rx += ImGui::CalcTextSize(sep).x; }
             std::string r = ch[i].reward.empty() ? std::string(Tr("chain_none")) : ch[i].reward;
-            dl->AddText(ImVec2(rx, ry), RewardColour(ch[i]), r.c_str());
+            dl->AddText(ImVec2(rx, ry), follows ? RewardColour(ch[i]) : IM_COL32(110, 110, 120, 255), r.c_str());
             rx += ImGui::CalcTextSize(r.c_str()).x;
         }
+    }
+
+    // Whether the maps picked in the game so far (selVecB) are the route's first maps.
+    bool ChainFollowsPicks(const Chain& ch) const {
+        const auto& picked = m_core.Snap().selectedB;
+        if (picked.size() > ch.size()) return false;
+        for (size_t i = 0; i < picked.size(); ++i) if (ch[i].grid != FR::GridKey(picked[i])) return false;
+        return true;
     }
 
     // A chain's reward labels in the program language (drawing thread only: PollResult, and DrawUI
@@ -1903,8 +1914,7 @@ private:
     // Rebuild m_atlasView: the deduped set of rewards obtainable by routing THIS line — every
     // distinct reward across g(a3,a4) for a3 in [1..pathCap], a4 in [0..4] (the reward table the
     // line's routes can yield). Depends only on lineSeed + v57, so it's stable as you pan/select
-    // (it is the line's route-space, not the theoretical pool). Exact for the first ring,
-    // approximate at depth (the known reward-fn limitation). Cached by (lineSeed, prices-loaded).
+    // (it is the line's route-space, not the theoretical pool). Cached by (lineSeed, prices-loaded).
     void RefreshAtlasView() {
         const auto& snap = m_core.Snap();
         bool loaded = ctx()->Prices.GetStatus().loaded;
@@ -2040,8 +2050,21 @@ private:
                                        { "terms", m_searchBestValue ? std::string(Tr("window_most_valuable_path")) : m_searchTermsDisplay } }));
             if (m_liveSearch && m_appendPending) { ImGui::SameLine(); ImGui::TextDisabled("%s", Tr("window_scanning_new")); }
         }
+        else if (!m_planPrefix.empty())   // after in-game picks a lock is the next pick, the START is the first pick
+            Show(TrF("window_next_pick", { { "map", NameOf(FromKey(m_lockedStart)) } }));
         else
             Show(TrF("window_start", { { "map", NameOf(FromKey(m_lockedStart)) } }));
+        if (!m_planPrefix.empty())
+            Note(TrF("window_planned_from_picks", { { "count", std::to_string(m_planPrefix.size()) } }).c_str());
+        if (!SamePicks(m_planPrefix, snap.selectedB)) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.78f, 0.35f, 1.0f));
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextUnformatted(Tr("window_picks_changed"));
+            ImGui::PopTextWrapPos();
+            ImGui::PopStyleColor();
+        }
+        if (m_cutAtEdge > 0)
+            Note(TrF("window_loaded_edge", { { "count", std::to_string(m_cutAtEdge) } }).c_str());
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##filter", Tr("window_filter_hint"), m_filter, sizeof(m_filter));
         ImGui::Separator();
@@ -2276,6 +2299,9 @@ private:
     bool m_resultReady = false;
     bool m_resultAppend = false;                    // the in-flight result is an append (merge, not replace)
     std::unordered_set<std::string> m_resultRewardIds;  // reward ids in the emitted chains -> obtainable union
+    int m_resultCut = 0;                            // branches the result's search cut at the loaded edge
+    int m_cutAtEdge = 0;                            // ... of the shown result (drawing thread)
+    std::vector<uint64_t> m_planPrefix;             // the player's picks (selVecB) the shown plan started from
     std::vector<std::string> m_obResultIds;         // routable reward ids produced by the obtainable scan
     uint64_t m_obResultGen = 0;
     bool m_obResultReady = false;
@@ -2315,6 +2341,6 @@ extern "C" PLUGIN_API void DestroyPlugin(Plugin* p) { delete p; }
 POEFIXER_PLUGIN_INFO(
     "ForetoldRewards",
     "Foretold Rewards",
-    "1.0.7",
+    "1.0.8",
     "POEFixer",
     "Shows the priced rewards the Rite of the Nameless can offer on each atlas map, so you can plan your route before you run it.")
