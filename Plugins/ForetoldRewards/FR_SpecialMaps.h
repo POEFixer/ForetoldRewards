@@ -3,7 +3,7 @@
 // The display names of the maps a Rite route never takes (EndgameMaps type != 0, or a quest
 // area): the fallback of the map-type reading (FR_MapType.h) while it is not trusted.
 // Also a regular map's name in the same language (kept: a planned route must never be
-// refused): Klippe.
+// refused): Forge, Klippe.
 #pragma once
 
 #include <algorithm>
@@ -232,6 +232,7 @@ inline constexpr std::string_view kSpecialMapNames[] = {
     "Farol Abandonado",
     "Felled Hideout",
     "Felshang",
+    "Forge",
     "Foro del desierto",
     "Fortaleza Impenetr\303\241vel",
     "Fortaleza da Colmeia",

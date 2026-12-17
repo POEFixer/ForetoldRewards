@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.9
+
+- Path of Exile 2 patch 1.0.0c: the list of special map names, used while the game has not given a map's type yet, follows the patch (Precipice is now called Forge).
+
 ## 1.0.8
 
 - Routes follow the game's own rule for the Rite line in Path of Exile 2 1.0: a route only goes through regular maps. Recruitment Outposts, Conquerors sites, Precipice, unique maps, towers, citadels, gateways and other special maps were planned as steps the game would not let you select. The plugin now reads each map's type from the game and never plans them, in every game language.

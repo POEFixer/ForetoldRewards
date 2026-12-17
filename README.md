@@ -1,6 +1,6 @@
 # ForetoldRewards — POE2Fixer Plugin
 
-Current version: 1.0.8
+Current version: 1.0.9
 
 Requires POE2Fixer 366 or newer.
 
