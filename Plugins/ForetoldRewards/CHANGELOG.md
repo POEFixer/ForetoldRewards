@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+
+- Path of Exile 2 patch 1.0.1: what the plugin takes from your Atlas (more maps on a line, the chance of a second reward, the unique rewards) is read from the new game version again. After the patch routes could be planned too short and with wrong rewards.
+- The list of special map names, used while the game has not given a map's type yet, follows the patch in every language.
+
 ## 1.0.9
 
 - Path of Exile 2 patch 1.0.0c: the list of special map names, used while the game has not given a map's type yet, follows the patch (Precipice is now called Forge).

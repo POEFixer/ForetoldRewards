@@ -46,7 +46,7 @@ namespace FR {
 // 25/25 against the game's own results); the plugin reads game state only
 // through the SDK services.
 
-constexpr int       WEIGHT_CAP_KEY   = 26245;   // map_ritual_rite_additional_maps, runtime Stats row + 1 (1.0; 26381 on 0.5.5)
+constexpr int       WEIGHT_CAP_KEY   = 26249;   // map_ritual_rite_additional_maps, runtime Stats row + 1 (1.0.1.1; 26245 on 1.0, 26381 on 0.5.5)
 
 // The Rite marker (record +0x58): 0.5.x line-map types. The game's rule never reads it and on PoE2
 // 1.0 the host's field reads 0 on every map; kept for the debug overlay only, never for routing.
