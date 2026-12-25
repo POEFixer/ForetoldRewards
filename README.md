@@ -19,7 +19,11 @@ price service, so you can plan which route to take before you run it.
   finish. Maps you already picked in the game are kept: planning continues from them.
   A character's first Rite line, which the game limits to its quest maps, is not modelled.
 - **Find best path** lists the 100 most valuable routes, best first.
-- Lists the rewards per map in its window, or on hover over a map node (Hover mode).
+- Lists the routes in its window with the reward of every map. The routes you select are
+  drawn on the atlas with a reward label over each map.
+- **Hover mode**: point at a map the Rite line offers and press **Ctrl+Alt** to lock it as
+  the start (or, after picks in the game, as the next map) and plan from it. **Esc** drops
+  the plan.
 - Prices every reward with the host's price service (league and source are chosen in
   POEFixer Settings -> Prices).
 - Map and biome filters: exact map names or `*substring*`, and per-biome toggles.
@@ -28,11 +32,14 @@ price service, so you can plan which route to take before you run it.
 ## Settings
 
 In the host Plugins settings tab: **Show window**, **Hover mode** and a **Debug overlay**
-(with an option to show the coordinates of every map).
+(with an option to show the coordinates of every map). **Show window** and **Hover mode**
+are on by default and remembered, as are the window's own switches; closing the window with
+its X keeps it closed until you tick **Show window** again. The debug overlay is off at every
+start.
 
 ## Disclaimer
 
-Community third-party plugin for POE2Fixer. Use at your own risk. Not affiliated with
+A plugin for POE2Fixer. Use at your own risk. Not affiliated with
 Grinding Gear Games.
 
 ## Install
