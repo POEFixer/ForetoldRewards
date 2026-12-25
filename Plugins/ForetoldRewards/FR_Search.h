@@ -1,16 +1,10 @@
-// FR_Search.h — the reward search: case folding, term parsing and matching a reward by id.
+// FR_Search.h: the reward search. Free of PluginSDK.h; test/test_search.cpp, test/test_english.cpp.
 //
-// A search term matches a catalog reward when the reward's label in the program language OR its
-// English label holds the term (case-folded), so an English search (the shipped default
-// "Mageblood" in config/search.txt, or any search typed in English) finds the same rewards in
-// every language; a search typed in another language matches while that language is shown. The
-// matched ids are recorded per term at search time: the result list is ranked and coloured by id,
-// so a later language switch keeps its order and colours. A reward the catalog does not know (a
-// future game-added one) matches through its English fallback label.
-//
-// Free of PluginSDK.h: ForetoldRewards.cpp hands in the labels in the program language and its
-// embedded English (lang_en.generated.h's kPluginLangEn); test/test_search.cpp and
-// test/test_english.cpp test it.
+// A term matches a catalog reward when its label in the program language OR its English label (the embedded
+// lang_en.generated.h) holds the term, case-folded. So an English search, the shipped default "Mageblood" included, finds
+// the same rewards in every language, while a search typed in another language matches only while that language is shown.
+// The matched ids are recorded per term when the search starts, and results are ranked and coloured by id: a language
+// switch keeps both. A reward the catalog does not know (added by a patch) matches by its English fallback label.
 #pragma once
 
 #ifndef NOMINMAX
@@ -37,8 +31,8 @@ inline std::string AsciiLower(std::string_view s) {
     return out;
 }
 
-// Case folding for a search: Unicode lowercase (LCMapStringEx, invariant locale) over UTF-16,
-// so Cyrillic, Greek and accented Latin fold like ASCII. Invalid UTF-8 folds its ASCII only.
+// Unicode lowercase (invariant locale), never ASCII only: Cyrillic, Greek and accented Latin fold too. Invalid UTF-8 folds
+// its ASCII only.
 inline std::string FoldCase(std::string_view utf8) {
     bool ascii = true;
     for (char c : utf8)
@@ -65,8 +59,8 @@ inline std::string FoldCase(std::string_view utf8) {
     return out;
 }
 
-// The search box's terms: comma-separated, trimmed, folded; empty terms dropped. term[0] is the
-// most important (it ranks and colours first).
+// The search box's terms: comma-separated, trimmed, folded, empty ones dropped. term[0] is the most important: it ranks
+// and colours first.
 inline std::vector<std::string> ParseSearchTerms(std::string_view raw) {
     std::vector<std::string> terms;
     auto flush = [&](std::string_view part) {
@@ -81,16 +75,26 @@ inline std::vector<std::string> ParseSearchTerms(std::string_view raw) {
     return terms;
 }
 
-// What a search matched, recorded when it started.
+// Whether ParseSearchTerms would return a term. Cheap enough for every frame.
+inline bool HasAnyTerm(std::string_view raw) { return raw.find_first_not_of(" \t\r\n,") != std::string_view::npos; }
+
+// Whether `label` already is one of the box's terms. Terms are compared whole: "Greater Exalt x2"
+// does not search for "Greater Exalt", so that one can still be added beside it.
+inline bool HasTerm(std::string_view raw, std::string_view label) {
+    const std::vector<std::string> wanted = ParseSearchTerms(label);
+    if (wanted.size() != 1) return false;
+    for (const auto& t : ParseSearchTerms(raw)) if (t == wanted[0]) return true;
+    return false;
+}
+
+// What a search matched when it started.
 struct SearchMatch {
     std::vector<std::string> terms;                         // folded, term[0] = most important
     std::vector<std::unordered_set<std::string>> perTerm;   // per term: the catalog reward ids it matched
     std::unordered_set<std::string> all;                    // every catalog reward id any term matched
 };
 
-// Matches `terms` (folded, ParseSearchTerms) against every catalog reward: `shown(id)` gives the
-// reward's label in the program language, `english(id)` its English label (std::string or
-// convertible). A term matches a reward when either folded label holds it.
+// `terms`: folded. shown(id) and english(id) give a reward's label in the program language and in English.
 template <class Shown, class English>
 SearchMatch MatchRewards(std::vector<std::string> terms, Shown&& shown, English&& english) {
     SearchMatch m;
@@ -113,8 +117,7 @@ SearchMatch MatchRewards(std::vector<std::string> terms, Shown&& shown, English&
     return m;
 }
 
-// The text of `key` in an embedded table of {key, text} entries (the plugin's English:
-// lang_en.generated.h's kPluginLangEn); "" when absent.
+// The text of `key` in an embedded table (kPluginLangEn), "" when absent.
 template <class Entry, size_t N>
 const char* EmbeddedText(const Entry (&entries)[N], std::string_view key) {
     for (const Entry& e : entries)
@@ -122,16 +125,13 @@ const char* EmbeddedText(const Entry (&entries)[N], std::string_view key) {
     return "";
 }
 
-// A reward's English label in the embedded English: the text of its label key (the Chaos <-> Exalt
-// swap applied, RewardLabelKey), or the id spelled out for a reward the catalog does not know.
+// A reward's English label, the id spelled out for a reward the catalog does not know.
 template <class Entry, size_t N>
 std::string RewardEnglishLabel(const Entry (&english)[N], const std::string& modId) {
     const std::string key = RewardLabelKey(modId);
     return key.empty() ? RewardFallbackLabel(modId) : std::string(EmbeddedText(english, key));
 }
 
-// The plugin's reward search: the labels in the program language (`shown(id)`) and the English
-// labels of the embedded English table.
 template <class Shown, class Entry, size_t N>
 SearchMatch MatchRewardsWithEnglish(std::vector<std::string> terms, Shown&& shown, const Entry (&english)[N]) {
     return MatchRewards(std::move(terms), std::forward<Shown>(shown),
@@ -140,9 +140,8 @@ SearchMatch MatchRewardsWithEnglish(std::vector<std::string> terms, Shown&& show
 
 inline constexpr int kNoPriority = 1 << 30;
 
-// The index of the first term that matches reward `id` (0 = most important), kNoPriority when
-// none: a catalog reward by the ids recorded at search time, an unknown one by its English
-// fallback label.
+// The index of the first term that matches reward `id` (0 = most important): a catalog reward by the recorded ids, an
+// unknown one by its English fallback label.
 inline int RewardPriority(const SearchMatch& m, const std::string& id) {
     if (m.terms.empty() || id.empty()) return kNoPriority;
     if (IsCatalogReward(id)) {
@@ -166,8 +165,8 @@ inline int RewardsPriority(const SearchMatch& m, const std::vector<std::string>&
     return best;
 }
 
-// True when reward `id` matches the search: a catalog reward by `matchIds` (SearchMatch::all),
-// an unknown one by its English fallback label holding one of `terms` (worker-safe).
+// Whether reward `id` matches: a catalog reward by `matchIds` (SearchMatch::all), an unknown one by its fallback label.
+// For the worker, which has no labels in the program language.
 inline bool RewardMatches(const std::unordered_set<std::string>& matchIds, const std::vector<std::string>& terms,
                           const std::string& id) {
     if (matchIds.count(id)) return true;
@@ -178,8 +177,7 @@ inline bool RewardMatches(const std::unordered_set<std::string>& matchIds, const
     return false;
 }
 
-// Copies `text` into out[size] NUL-terminated, cut on a UTF-8 character boundary (a fixed ImGui
-// buffer never ends in half a character).
+// Copies `text` NUL-terminated into out[size], cut between UTF-8 characters, never inside one.
 inline void CopyUtf8(std::string_view text, char* out, size_t size) {
     if (!out || size == 0) return;
     size_t n = text.size() < size - 1 ? text.size() : size - 1;

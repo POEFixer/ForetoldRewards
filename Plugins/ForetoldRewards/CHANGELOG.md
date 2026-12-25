@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.1
+
+- Your settings are remembered: Show window, Hover mode, Live, the value currency and the update throttle no longer return to their defaults after a restart or an update.
+- Routes and rewards follow your Atlas at once after you take or refund a passive that changes the Rite line.
+- Selecting many routes no longer drops the frame rate, and Live search is lighter on the game.
+- The window no longer stays on "Computing".
+- The plugin says when routes stop at the edge of the loaded atlas.
+- After switching to another character, maps no longer show the names of the old atlas.
+- Search: "+" adds a reward whose name is part of a longer one already in the box, and a box of only spaces or commas is no search.
+- "Debug overlay" no longer turns off hover and Ctrl+Alt.
+- Your exclusion lists are never replaced by the defaults because another program had the file open.
+
 ## 1.1.0
 
 - Path of Exile 2 patch 1.0.1: what the plugin takes from your Atlas (more maps on a line, the chance of a second reward, the unique rewards) is read from the new game version again. After the patch routes could be planned too short and with wrong rewards.

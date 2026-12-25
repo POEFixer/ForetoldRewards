@@ -1,7 +1,6 @@
-// FR_PoolView.h — pure join of the eligible pool (FR_Calc::BuildPool output) with prices,
-// then the tiered value sort: Mageblood/Headhunter first, Very Rare Unique below them, then
-// every priced reward by chaos value (×qty) descending, unpriced rewards last. The price
-// source is injected as a callback so this stays free of WinINet / price-loading (and unit-testable).
+// FR_PoolView.h: the line's eligible pool (BuildPool) joined with prices and sorted for the Prices tab: by tier, then by
+// chaos value (quantity included), rewards without a value last. Prices come through a callback, so test/test_view.cpp
+// runs without the host.
 #pragma once
 
 #include "FR_Calc.h"
@@ -15,18 +14,18 @@ namespace FR {
 
 struct PoolRow {
     std::string id;
-    std::string labelKey;        // text key of the label shown ("reward_<id>"); "" when the catalog lacks the id
-    std::string fallbackLabel;   // the id spelled out, shown when labelKey is ""
+    std::string labelKey;        // RewardLabelKey: "" when the catalog lacks the id
+    std::string fallbackLabel;   // shown when labelKey is ""
     std::string group;
-    double      chaos = 0.0;   // unit price * qty, in chaos (0 if unpriceable / not found)
+    double      chaos = 0.0;   // unit price * qty; 0 when there is no price
     int         qty = 1;
     bool        priced = false;
-    bool        potential = false;  // chaos is a fixed PLACEHOLDER (Very Rare Unique), not a real price
+    bool        potential = false;  // chaos is the placeholder of PotentialChaos, not a price
     PriceTier   tier = PriceTier::Normal;
     double      probability = 0.0;
 };
 
-// priceLookup(poe2scoutName) -> chaos value PER UNIT (0 if missing).
+// priceLookup: an English price name -> chaos per unit, 0 when it has no price.
 inline std::vector<PoolRow> BuildPoolView(
         const std::vector<PoolEntry>& pool,
         const std::function<double(const std::string&)>& priceLookup,
@@ -46,7 +45,7 @@ inline std::vector<PoolRow> BuildPoolView(
         double unit = (pi.priceName && pi.priceName[0]) ? priceLookup(pi.priceName) : 0.0;
         r.chaos = unit * pi.qty;
         r.priced = (r.chaos > 0.0);
-        if (!r.priced) {   // unpriceable reward: give "Very Rare Unique" a fixed POTENTIAL placeholder
+        if (!r.priced) {
             double pot = PotentialChaos(e.id, divineInChaos);
             if (pot > 0.0) { r.chaos = pot; r.potential = true; }
         }
@@ -55,9 +54,9 @@ inline std::vector<PoolRow> BuildPoolView(
     std::sort(rows.begin(), rows.end(), [](const PoolRow& a, const PoolRow& b) {
         if (a.tier != b.tier) return static_cast<int>(a.tier) > static_cast<int>(b.tier);
         bool av = a.priced || a.potential, bv = b.priced || b.potential;
-        if (av != bv) return av;                           // value-bearing (real or potential) before "-"
-        if (a.chaos != b.chaos) return a.chaos > b.chaos;  // value descending
-        return a.id < b.id;                                // deterministic tiebreak, any language
+        if (av != bv) return av;                           // a value (real or potential) before none
+        if (a.chaos != b.chaos) return a.chaos > b.chaos;
+        return a.id < b.id;                                // the same order in every language
     });
     return rows;
 }

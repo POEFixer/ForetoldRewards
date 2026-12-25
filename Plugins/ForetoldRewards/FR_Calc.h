@@ -1,54 +1,25 @@
-// FR_Calc.h — OFFLINE bit-exact reimplementation of the foretold reward fn (NO injection).
+// FR_Calc.h: the client's foretold reward function, reimplemented offline and bit-exact (the game is never called).
 //
-// The game computes each foretold reward as a PURE function of {lineSeed, a3, a4, count}
-// over a weighted pool + an eligibility weights table (v57), reverse-engineered from the
-// 0.5.x client (outer loop, selector, seed init, WELL512 draws). This file reproduces it
-// EXACTLY: validated 25/25 (a3=1..5 x a4=0..4, incl the compound second-reward cells)
-// against the game's own results for lineSeed 0x29A394F2 (2026-06-15).
+// A reward is a pure function of {lineSeed, a3, a4, count} over a static weighted pool and the line's stat values
+// ("v57": Core::Weights, they follow the player's Atlas). a3 and a4: FR_Route.h.
+//   * PRNG     a 4-word WELL512 variant. The game keeps a counter word too but never reads it.
+//   * seed     init_by_array style: 7 mixing rounds (x1664525, + the four seed words), 4 rounds (x1566083941, -k),
+//              8 WELL steps.
+//   * pick     a streaming weighted reservoir over the eligible rows: draw in [0, running total), take the row when the
+//              draw is below its weight. So the row ORDER is part of the result.
+//   * eligible weight > 0, and no condition or v57[condKey] != 0.
+//   * second   with v57[CALC_KEY_COMPOUND] percent (a d100 on its own seed) a second reward is picked with count = 1,
+//              without the rows whose Mod shares a family with the first.
+// Checked against the game: 25 cells of its own function on 0.5.2 (test/test_calc.cpp) and the rewards it showed on
+// 1.0.0.4.3 (test/test_route.cpp).
 //
-//   * PRNG  = a 4-word WELL512 variant (state words W[0..3]; a counter word exists in the
-//             game but is never read, so it is dropped here).
-//   * seed  = init_by_array-style: 7 mixing rounds (x1664525, +seed[0..3]) + 4 rounds
-//             (x1566083941, -k) + 8 WELL steps (the inline tempering).
-//   * pick  = streaming weighted reservoir over the eligible pool rows (draw a uniform in
-//             [0, runningTotal); select the row if draw < rowWeight).
-//   * elig  = pool row eligible iff it has no condition OR v57.lookup(condKey) != 0.
-//   * 2nd   = with prob v57.lookup(CALC_KEY_COMPOUND)% (d100 on a SEPARATE seed), a second reward is
-//             picked with count=1, excluding every row whose Mod shares a family with the primary.
-//
-// The pool (weights/conditions/reward ids) is STATIC game data baked below from a live dump
-// (Data/Balance/RitualAtlasLineMods.datc64, 67 rows). v57 is read live each call (it depends
-// on the active atlas/character state). If a balance patch changes RitualAtlasLineMods, the
-// baked pool must be re-dumped from Data/Balance/RitualAtlasLineMods.datc64.
-//
-// 0.5.4 (2026-06-25): the game's stat-id table shifted +3, so the three v57 stat keys this
-// plugin depends on all moved +3 — unique-gate condKey 25949->25952, compound% 26377->26380
-// (CALC_KEY_COMPOUND below), and pathCap 26376->26379 (FR_Core::WEIGHT_CAP_KEY). Reward
-// weights / ids / row order in RitualAtlasLineMods.datc64 were UNCHANGED (diffed vs the
-// unpacked 0.5.4 datc64: 0 weight/ref diffs). Confirmed live: 25952/26379/26380 are present
-// in v57, the old 25949/26376/26377 are absent.
-//
-// 0.5.5 (2026-09-08): stat rows moved another +2. Current runtime keys are unique-gate
-// 25954, path cap 26381 and compound chance 26382 (Stats.dat row + 1). All 67 pool
-// weights, Mod ids and stat groups are unchanged; their rewardStatRid values moved +2.
-// Rechecked against today's IDA database and matching live code bytes. The game's
-// cap is 5 + the SUM of additional-map stat rows: START plus 4/5/6 reward maps.
-//
-// PoE2 1.0 (11.12.2026 unpack): Stats.dat rows moved down (30148 rows, was 27299). Re-derived
-// by Stat Id: unique gate map_ritual_rite_enable_better_specific_item_rewards (the rows'
-// ConditionStat) 25954 -> 25808, path cap map_ritual_rite_additional_maps 26381 -> 26245,
-// compound chance map_ritual_rite_additional_modifier_chance_% 26382 -> 26246 (runtime =
-// Stats row + 1). RitualAtlasLineMods matched row by row against 25.11.2026: same 67 rows in
-// the same order, same weights, Mod Ids, Mod2 Ids, condition stat and Mod stat Ids; only the
-// rewardStatRid values moved (Stat1 rows). Stat1 and Mods.Families still make the same 47
-// groups (tools/foretold_pool_check.py). Confirmed live on 1.0.0.4.3 (2026-12-16): v57 holds 25808 = 1,
-// 26245 = 1 (the game's "Select 6 maps") and 26246 = 20, and the rewards the game showed at a3 = 3
-// and 4 are this calculator's (test/test_route.cpp).
-//
-// 1.0.1.1 (23.12.2026 unpack): new Stats rows above these moved every key and Stat1 row +4
-// (unique gate 25808 -> 25812, path cap 26245 -> 26249, compound chance 26246 -> 26250),
-// re-derived by Stat Id. RitualAtlasLineMods matched row by row against 17.12.2026: same 67 rows,
-// weights, Mod and Mod2 Ids, condition stat, Mod stat Ids and Families.
+// After every game patch: Stats.dat rows move, so re-derive the keys and rows by Stat Id even when the pool did not
+// change. A runtime stat key is the Stats row + 1; rewardStatRid is the row itself. The numbers here are 1.0.1.1's.
+//   unique gate   map_ritual_rite_enable_better_specific_item_rewards   condKey in the pool
+//   compound      map_ritual_rite_additional_modifier_chance_%          CALC_KEY_COMPOUND
+//   path cap      map_ritual_rite_additional_maps                       FR_Core.h WEIGHT_CAP_KEY
+// Gates: tools/plugin_stat_ids/check.py (the keys), tools/foretold_pool_check.py (the pool's Stat1 rows and families).
+// The weights and the row order have no gate: diff RitualAtlasLineMods.datc64 against the last unpack.
 #pragma once
 
 #include <cstdint>
@@ -58,15 +29,14 @@
 
 namespace FR {
 
-// ---- baked pool: RitualAtlasLineMods.datc64, in datc64 ROW ORDER (NOT the grouped order
-// of FR_RewardText::AllRewards). weight = row+0x10; condKey = 0 (always eligible) or the
-// row's condition foreign-key (= row index in the condition dat + 1); rewardStatRid is the
-// zero-based Stats.datc64 row of the Mod's Stat1. The game keeps a compound reward off every
-// Mod that shares a Families entry with the primary (read on 06.11.2026); Stat1 stands in for
-// that, because the 67 Mods make the same 47 groups either way. Three Other Maps Mods have
-// carried a second stat since 0.5.5f, ritual_additional_core_league_level, shared between them:
-// no family, so no exclusion. tools/foretold_pool_check.py holds both facts; re-dump this table
-// if RitualAtlasLineMods or its referenced Mods change. ----
+// v57 as the calculation reads it: stat key -> the sum of the table's rows for that key.
+using LineWeights = std::map<int32_t, int32_t>;
+
+// RitualAtlasLineMods.datc64 in its own row order (FR_RewardText AllRewards is grouped instead). weight = row+0x10;
+// condKey = 0 or the condition's stat key; rewardStatRid = the Stats row of the Mod's Stat1. The game keeps a second
+// reward off every Mod that shares a Families entry with the first; Stat1 stands in for the family, because the 67 Mods
+// make the same 47 groups either way (foretold_pool_check.py). Three Other Maps Mods also share a second stat,
+// ritual_additional_core_league_level: that is no family and excludes nothing.
 struct CalcPoolRow { int32_t weight; int32_t condKey; int32_t rewardStatRid; const char* id; };
 
 inline const std::vector<CalcPoolRow>& CalcPool() {
@@ -142,17 +112,15 @@ inline const std::vector<CalcPoolRow>& CalcPool() {
     return k;
 }
 
-// One eligible reward in the current line's pool (route-independent; see BuildPool).
+// One eligible reward of the line's pool, whatever the route (BuildPool).
 struct PoolEntry {
     std::string id;             // RitualRite* mod id (matches FR_RewardText / CalcPool)
-    int32_t     weight = 0;     // static row weight (CalcPoolRow::weight)
-    double      probability = 0.0;  // weight / sum(eligible weights) = single-draw odds
+    int32_t     weight = 0;     // CalcPoolRow::weight
+    double      probability = 0.0;  // weight / the eligible weights' sum: the odds of one draw
 };
 
-// Pure: given the live v57 (key -> summed value), return the eligible pool rows + their
-// per-draw probability. A row is eligible iff weight>0 AND (condKey==0 OR v57[condKey]!=0)
-// — exactly RewardCalc::PickRow's gate. Independent of (a3,a4)/route: this is THE pool.
-inline void BuildPool(const std::map<int32_t, int32_t>& v57, std::vector<PoolEntry>& out) {
+// The eligible pool rows (the gate of RewardCalc::PickRow) with their odds per draw.
+inline void BuildPool(const LineWeights& v57, std::vector<PoolEntry>& out) {
     out.clear();
     const auto& pool = CalcPool();
     auto lookup = [&](int32_t k) -> int32_t {
@@ -173,10 +141,10 @@ inline void BuildPool(const std::map<int32_t, int32_t>& v57, std::vector<PoolEnt
             e.probability = static_cast<double>(static_cast<uint32_t>(e.weight)) / static_cast<double>(total);
 }
 
-constexpr int32_t CALC_KEY_COMPOUND = 26250;          // map_ritual_rite_additional_modifier_chance_%, runtime Stats row + 1 (1.0.1.1; 26246 on 1.0)
-constexpr uint32_t CALC_GATE_SEED4  = 0x91DA3AD9u;    // 4th seed for the compound d100 = (uint32)-1847969063
+constexpr int32_t CALC_KEY_COMPOUND = 26250;          // map_ritual_rite_additional_modifier_chance_%
+constexpr uint32_t CALC_GATE_SEED4  = 0x91DA3AD9u;    // the 4th seed word (count) of the compound d100
 
-// 4-word WELL512 step (one draw). Unsigned arithmetic is modular (matches the 32-bit game).
+// One draw per step.
 struct CalcWell {
     uint32_t w[4];
     uint32_t step() {
@@ -225,7 +193,7 @@ inline CalcWell CalcSeedInit(uint32_t lineSeed, uint32_t a3, uint32_t a4, uint32
     return wl;
 }
 
-// Unbiased uniform in [0, range) via rejection (matches the game's draw-B).
+// An unbiased uniform in [0, range) by rejection, as the game draws it.
 inline uint32_t CalcDrawB(CalcWell& W, uint32_t range) {
     if (range <= 1) return 0;
     const uint32_t q   = 0xFFFFFFFFu / range;
@@ -236,16 +204,15 @@ inline uint32_t CalcDrawB(CalcWell& W, uint32_t range) {
     }
 }
 
-// Offline reward calculator. Feed it the live v57 (dedup-summed key->val), then Compute().
 class RewardCalc {
 public:
-    void SetWeights(std::map<int32_t, int32_t> v57) { m_v57 = std::move(v57); }
+    void SetWeights(LineWeights v57) { m_v57 = std::move(v57); }
     int32_t Lookup(int32_t key) const {
         auto it = m_v57.find(key);
         return (it == m_v57.end()) ? 0 : it->second;
     }
 
-    // Reward mod-ids for (lineSeed, a3, a4): 1 entry, or 2 if the compound gate fires.
+    // The reward Mods Ids at (a3, a4): one, or two when the compound gate fires.
     std::vector<std::string> Compute(uint32_t lineSeed, int a3, int a4) const {
         std::vector<std::string> out;
         const auto& pool = CalcPool();
@@ -270,8 +237,7 @@ public:
     }
 
 private:
-    // Streaming weighted reservoir over eligible pool rows. For a compound second pick,
-    // exclude every row whose reward Mod shares the primary Mod's family, by its stand-in above.
+    // The picked pool row, -1 when none is eligible. A second pick passes the first one's rewardStatRid (CalcPoolRow).
     int PickRow(uint32_t lineSeed, uint32_t a3, uint32_t a4, uint32_t count,
                 int32_t excludedStatRid) const {
         CalcWell W = CalcSeedInit(lineSeed, a3, a4, count);
@@ -290,7 +256,20 @@ private:
         return sel;
     }
 
-    std::map<int32_t, int32_t> m_v57;
+    LineWeights m_v57;
 };
+
+// Every reward the line's routes can meet: table[a3][a4] = the Mods ids at that step, for a3 in
+// 1..a3max and a4 in 0..a4max (row 0 is empty: the START carries no reward).
+using RewardTable = std::vector<std::vector<std::vector<std::string>>>;
+inline RewardTable BuildRewardTable(const LineWeights& v57, uint32_t lineSeed, int a3max, int a4max) {
+    RewardTable table(static_cast<size_t>(a3max) + 1, std::vector<std::vector<std::string>>(static_cast<size_t>(a4max) + 1));
+    RewardCalc calc;
+    calc.SetWeights(v57);
+    for (int a3 = 1; a3 <= a3max; ++a3)
+        for (int a4 = 0; a4 <= a4max; ++a4)
+            table[static_cast<size_t>(a3)][static_cast<size_t>(a4)] = calc.Compute(lineSeed, a3, a4);
+    return table;
+}
 
 } // namespace FR

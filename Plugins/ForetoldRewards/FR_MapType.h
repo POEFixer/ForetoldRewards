@@ -1,16 +1,13 @@
-// FR_MapType.h — a map's EndgameMaps type, read the way the game's Rite check reads it (pure: every
-// read goes through a callback; test/test_maptype.cpp runs it on bytes captured from PoE2 1.0.0.4.3).
+// FR_MapType.h: a map's EndgameMaps type, read the way the game's Rite check reads it. Every read goes through a
+// callback; test/test_maptype.cpp runs it on bytes captured from PoE2 1.0.0.4.3.
 //
-// The game (1.0): `row = *(node + 0x310); if (!row || *(u32*)(row + 0x7C)) refuse`. node+0x310 is the
-// EndgameMaps row (the host's profile calls the field
-// WorldAreaRowPtr: its name read walks row -> +0 WorldAreas row -> +8 name). row+0x7C is EndgameMaps
-// Col9, a map-type enum: 0 = a regular map; 1 unique, 3 hideout, 5 citadel, 6 tower, 13 gateway/halls,
-// 14 Precipice-like, 15 Player Hideout, 16 Conquerors site, 17 Recruitment Outpost, ...
+// The game (1.0): `row = *(node + 0x310); if (!row || *(u32*)(row + 0x7C)) refuse`. node+0x310 is the EndgameMaps row
+// (the host's profile calls the field WorldAreaRowPtr: its name read walks row -> +0 WorldAreas row -> +8 name).
+// row+0x7C is EndgameMaps Col9, the map type: 0 = a regular map; 1 unique, 3 hideout, 5 citadel, 6 tower,
+// 13 gateway/halls, 14 Precipice-like, 15 Player Hideout, 16 Conquerors site, 17 Recruitment Outpost, ...
 //
-// The node offset moves with patches, so it is found at run time: the one offset in the scan window
-// whose chain reads the very name the host returns for every sample node. The column offset is a
-// table layout fact: tools/foretold_special_maps.py --check pins it against the unpack. A reading is
-// trusted only while every map the game offers (selVecA: STARTs, or the next picks) reads type 0.
+// The node offset moves with patches, so it is found at run time (CalibrateRowOffset). The column offset is a fact of
+// the table layout, held against the unpack by tools/foretold_special_maps.py --check.
 #pragma once
 
 #include "FR_Route.h"
@@ -40,7 +37,7 @@ inline bool MtReadPtr(const MemRead& rd, uintptr_t addr, uintptr_t& out) {
     return rd && rd(addr, &out, sizeof(out)) && MtHeapish(out);
 }
 
-// Does the EndgameMaps row at `row` name `expected`? (row -> +0 WorldAreas row -> +8 wchar_t* name)
+// Whether the EndgameMaps row at `row` names `expected`: row -> +0 WorldAreas row -> +8 wchar_t* name.
 inline bool RowNamesMap(const MemRead& rd, uintptr_t row, const std::wstring& expected) {
     if (expected.empty()) return false;
     uintptr_t wa = 0, text = 0;
@@ -50,9 +47,9 @@ inline bool RowNamesMap(const MemRead& rd, uintptr_t row, const std::wstring& ex
     return buf.back() == L'\0' && std::wmemcmp(buf.data(), expected.data(), expected.size()) == 0;
 }
 
-// The node UI element offset of the EndgameMaps row pointer: the one offset in the window whose chain
-// names every sample (ui address, the host's name for it). -1 when fewer than three samples have a
-// name, no offset fits all of them, or more than one does.
+// The offset of the EndgameMaps row pointer in a node's UI element: the one in the scan window whose chain reads the
+// host's name for every sample (UI address, name). -1 when fewer than three samples have a name, or when no offset or
+// more than one fits them all.
 inline int CalibrateRowOffset(const MemRead& rd,
                               const std::vector<std::pair<uintptr_t, std::wstring>>& samples) {
     std::vector<std::pair<uintptr_t, std::wstring>> named;
@@ -73,14 +70,14 @@ inline int CalibrateRowOffset(const MemRead& rd,
             all = MtHeapish(row) && RowNamesMap(rd, row, named[i].second);
         }
         if (!all) continue;
-        if (found >= 0) return -1;   // two offsets name every sample: no decision
+        if (found >= 0) return -1;
         found = kRowPtrScanFirst + static_cast<int>(slot * sizeof(uintptr_t));
     }
     return found;
 }
 
-// The raw map-type value at a node (kMapTypeNoRow: the node has no row; kMapTypeUnknown: unreadable).
-// A value above kMaxMapType is returned as it is, for the caller's plausibility check.
+// The map type at a node; kMapTypeNoRow = the node has no row, kMapTypeUnknown = unreadable. A value above kMaxMapType
+// is handed on as it is, for MapTypesPlausible.
 inline long long ReadMapTypeRaw(const MemRead& rd, uintptr_t ui, int rowOffset) {
     if (!rd || !MtHeapish(ui) || rowOffset < 0) return kMapTypeUnknown;
     uintptr_t row = 0;
@@ -92,15 +89,15 @@ inline long long ReadMapTypeRaw(const MemRead& rd, uintptr_t ui, int rowOffset) 
     return static_cast<long long>(t);
 }
 
-// Whether a batch of readings can be trusted: no value out of range, at least one map read, most
-// loaded maps regular, every map the game offers right now (selVecA) regular, and, once many maps are
-// read, at least one special map among them (a new all-zero column or a stale offset reads 0 everywhere).
+// Whether one tick's readings can be trusted: no value out of range, most maps regular, every offered map (selVecA)
+// regular because the game offers no other, and, once many maps are read, at least one special map among them (an
+// all-zero column or a stale offset reads 0 everywhere).
 struct MapTypeCheck {
     int read = 0;              // maps with a value (row or no row)
     int regular = 0;           // ... of type 0
     int outOfRange = 0;        // values above kMaxMapType
     int offered = 0;           // offered maps (selVecA) with a value
-    int offeredIrregular = 0;  // ... not of type 0: the game never offers those
+    int offeredIrregular = 0;  // ... not of type 0
 };
 inline void NoteMapType(MapTypeCheck& c, long long raw, bool offered) {
     if (raw == kMapTypeUnknown) return;

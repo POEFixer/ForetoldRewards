@@ -1,17 +1,9 @@
-// FR_RewardText.h — map RitualAtlasLineMods stat/mod ids to their label keys.
-// Ids are the wide strings read from the reward fn output (entry+0x28 -> row -> +0).
-// "OtherMaps*" = Foretold Proliferation; "Contains*" = Foretold Bounty.
+// FR_RewardText.h: the catalog of the 67 foretold rewards: label key, group and price name of every Mods Id in
+// FR_Calc.h's pool. "OtherMaps" ids are Foretold Proliferation, "Contains" ids Foretold Bounty.
 //
-// The full pool is the 67 rows of Data/Balance/ritualatlaslinemods.datc64, each row's
-// col0 referencing a Mods.datc64 row whose Id is one of the RitualRite* strings below
-// (6 proliferation + 61 bounty). Extracted offline 2026-06-15; AllRewards() is the single
-// source of truth (the label keys + the search picker both build from it).
-//
-// Texts follow the program language: a reward's label is the plugin text "reward_<Mods Id>"
-// (lang/<code>.json, the prefix listed in lang/dynamic_prefixes.txt; the English is the
-// plugin's own wording, calibrated against in-game screenshots). This header stays free of
-// PluginSDK.h: it hands out keys, and ForetoldRewards.cpp draws them through I18n::Tr.
-// test/test_view.cpp checks that every key built here is in lang/en.json.
+// Texts follow the program language: a reward's label is the plugin text "reward_<Mods Id>" (lang/<code>.json; the prefix
+// is listed in lang/dynamic_prefixes.txt, the English is the plugin's own wording). This header stays free of PluginSDK.h:
+// it hands out keys, ForetoldRewards.cpp draws them. test/test_view.cpp checks that lang/en.json has every key.
 #pragma once
 
 #include <string>
@@ -21,32 +13,19 @@
 
 namespace FR {
 
-enum class RewardCat { Unknown, Proliferation, Bounty };
-
-// One reward in the foretold pool. `group` drives the picker's section headers (a group id:
-// ForetoldRewards.cpp draws it as the plugin's text for that group).
 struct RewardDef {
-    const char* id;       // Mods.datc64 Id (the wide string the reward fn returns)
-    const char* labelId;  // the Mods Id whose label is shown: key "reward_<labelId>" (= id but for the swap below)
-    RewardCat   cat;      // Proliferation (other maps) | Bounty (this map contains)
-    const char* group;    // "Proliferation" | "Unique" | "Omen" | "Currency" | "Crafting"
+    const char* id;       // Mods.datc64 Id
+    const char* labelId;  // the Mods Id whose label is shown: = id but for the swap below
+    const char* group;    // "Proliferation" | "Unique" | "Omen" | "Currency" | "Crafting"; an id, drawn as the text of the group
 };
 
-// The plugin text key of a label id: "reward_" + the Mods Id (lang/dynamic_prefixes.txt).
 inline constexpr const char* kRewardKeyPrefix = "reward_";
 inline std::string RewardKey(const std::string& labelId) { return kRewardKeyPrefix + labelId; }
 
-// ============================ KOSTYL / WORKAROUND (2026-06-16) ============================
-// The reward fn / ritualatlaslinemods source reports BASE Chaos Orb and Exalted Orb SWAPPED: a
-// cell whose id is RitualRiteContainsChaosOrbs* is actually an Exalted Orb reward in-game, and a
-// RitualRiteContainsExaltedOrbs* is actually a Chaos Orb — for every quantity (x2/x4/x8). We could
-// NOT fix the root cause (the id<->item mapping is swapped at the data source itself), so we swap
-// the two at the DATA layer below: once for labels (AllRewards) and once for prices
-// (RewardPriceTable). Doing it here keeps EVERY surface consistent automatically — overlay labels,
-// the atlas/pool lists, prices + value sort, AND the search picker (which reads d.labelId directly).
-// Only the BASE orbs are affected; Greater/Perfect Chaos/Exalt are NOT swapped. If the source is
-// ever corrected, delete kChaosExaltSwapPairs and its two uses below. (Quantity is never swapped —
-// only the orb TYPE.)
+// Intentional workaround: the game's table has the BASE Chaos Orb and Exalted Orb rewards swapped. A map whose reward id
+// is RitualRiteContainsChaosOrbs* gives Exalted Orbs in the game, and the other way round, in every quantity. The two are
+// swapped here in the data, the label in AllRewards and the price name in RewardPriceTable, so that every surface agrees.
+// Greater and Perfect orbs and the quantities are right. When the game corrects its table, delete the pairs and both uses.
 inline const char* const kChaosExaltSwapPairs[][2] = {
     { "RitualRiteContainsChaosOrbs2", "RitualRiteContainsExaltedOrbs2" },
     { "RitualRiteContainsChaosOrbs4", "RitualRiteContainsExaltedOrbs4" },
@@ -60,102 +39,94 @@ inline void ApplyChaosExaltLabelKostyl(std::vector<RewardDef>& v) {
     }
 }
 
-// All 67 foretold rewards (source of truth). Grouped for the picker.
+// The catalog, grouped for the picker.
 inline const std::vector<RewardDef>& AllRewards() {
     static const std::vector<RewardDef> k = [] {
         std::vector<RewardDef> v = {
-        // --- Proliferation: applies to OTHER maps in the line (6) ---
-        {"RitualRiteOtherMapsIncreasedTribute",             "RitualRiteOtherMapsIncreasedTribute",             RewardCat::Proliferation,  "Proliferation"},
-        {"RitualRiteOtherMapsRewardsAmount",                "RitualRiteOtherMapsRewardsAmount",                RewardCat::Proliferation,  "Proliferation"},
-        {"RitualRiteOtherMapsAdditionalPacks",              "RitualRiteOtherMapsAdditionalPacks",              RewardCat::Proliferation,  "Proliferation"},
-        {"RitualRiteOtherMapsFreeRerolls",                  "RitualRiteOtherMapsFreeRerolls",                  RewardCat::Proliferation,  "Proliferation"},
-        {"RitualRiteOtherMapsAdditionalRerolls",            "RitualRiteOtherMapsAdditionalRerolls",            RewardCat::Proliferation,  "Proliferation"},
-        {"RitualRiteOtherMapsRerollCost",                   "RitualRiteOtherMapsRerollCost",                   RewardCat::Proliferation,  "Proliferation"},
+        // Proliferation: for the other maps of the line (6)
+        {"RitualRiteOtherMapsIncreasedTribute",             "RitualRiteOtherMapsIncreasedTribute",             "Proliferation"},
+        {"RitualRiteOtherMapsRewardsAmount",                "RitualRiteOtherMapsRewardsAmount",                "Proliferation"},
+        {"RitualRiteOtherMapsAdditionalPacks",              "RitualRiteOtherMapsAdditionalPacks",              "Proliferation"},
+        {"RitualRiteOtherMapsFreeRerolls",                  "RitualRiteOtherMapsFreeRerolls",                  "Proliferation"},
+        {"RitualRiteOtherMapsAdditionalRerolls",            "RitualRiteOtherMapsAdditionalRerolls",            "Proliferation"},
+        {"RitualRiteOtherMapsRerollCost",                   "RitualRiteOtherMapsRerollCost",                   "Proliferation"},
 
-        // --- Bounty: this map's Ritual contains a Unique item (11) ---
-        {"RitualRiteContainsVeryRareUnique",                "RitualRiteContainsVeryRareUnique",                RewardCat::Bounty,         "Unique"},
-        {"RitualRiteContainsMageblood",                     "RitualRiteContainsMageblood",                     RewardCat::Bounty,         "Unique"},
-        {"RitualRiteContainsHeadhunter",                    "RitualRiteContainsHeadhunter",                    RewardCat::Bounty,         "Unique"},
-        {"RitualRiteContainsKalandrasTouch",                "RitualRiteContainsKalandrasTouch",                RewardCat::Bounty,         "Unique"},
-        {"RitualRiteContainsQueenOfTheForest",              "RitualRiteContainsQueenOfTheForest",              RewardCat::Bounty,         "Unique"},
-        {"RitualRiteContainsAlphasHowl",                    "RitualRiteContainsAlphasHowl",                    RewardCat::Bounty,         "Unique"},
-        {"RitualRiteContainsDefianceOfDestiny",             "RitualRiteContainsDefianceOfDestiny",             RewardCat::Bounty,         "Unique"},
-        {"RitualRiteContainsYokeOfSuffering",               "RitualRiteContainsYokeOfSuffering",               RewardCat::Bounty,         "Unique"},
-        {"RitualRiteContainsAstramentis",                   "RitualRiteContainsAstramentis",                   RewardCat::Bounty,         "Unique"},
-        {"RitualRiteContainsDreamFragments",                "RitualRiteContainsDreamFragments",                RewardCat::Bounty,         "Unique"},
-        {"RitualRiteContainsOriginalSin",                   "RitualRiteContainsOriginalSin",                   RewardCat::Bounty,         "Unique"},
+        // Bounty, this map's Ritual contains a unique item (11)
+        {"RitualRiteContainsVeryRareUnique",                "RitualRiteContainsVeryRareUnique",                "Unique"},
+        {"RitualRiteContainsMageblood",                     "RitualRiteContainsMageblood",                     "Unique"},
+        {"RitualRiteContainsHeadhunter",                    "RitualRiteContainsHeadhunter",                    "Unique"},
+        {"RitualRiteContainsKalandrasTouch",                "RitualRiteContainsKalandrasTouch",                "Unique"},
+        {"RitualRiteContainsQueenOfTheForest",              "RitualRiteContainsQueenOfTheForest",              "Unique"},
+        {"RitualRiteContainsAlphasHowl",                    "RitualRiteContainsAlphasHowl",                    "Unique"},
+        {"RitualRiteContainsDefianceOfDestiny",             "RitualRiteContainsDefianceOfDestiny",             "Unique"},
+        {"RitualRiteContainsYokeOfSuffering",               "RitualRiteContainsYokeOfSuffering",               "Unique"},
+        {"RitualRiteContainsAstramentis",                   "RitualRiteContainsAstramentis",                   "Unique"},
+        {"RitualRiteContainsDreamFragments",                "RitualRiteContainsDreamFragments",                "Unique"},
+        {"RitualRiteContainsOriginalSin",                   "RitualRiteContainsOriginalSin",                   "Unique"},
 
-        // --- Bounty: this map's Ritual contains an Omen (15) ---
-        {"RitualRiteContainsOmenDextralExaltation",         "RitualRiteContainsOmenDextralExaltation",         RewardCat::Bounty,         "Omen"},
-        {"RitualRiteContainsOmenSinistralExaltation",       "RitualRiteContainsOmenSinistralExaltation",       RewardCat::Bounty,         "Omen"},
-        {"RitualRiteContainsOmenDextralAnnulment",          "RitualRiteContainsOmenDextralAnnulment",          RewardCat::Bounty,         "Omen"},
-        {"RitualRiteContainsOmenSinistralAnnulment",        "RitualRiteContainsOmenSinistralAnnulment",        RewardCat::Bounty,         "Omen"},
-        {"RitualRiteContainsOmenDextralErasure",            "RitualRiteContainsOmenDextralErasure",            RewardCat::Bounty,         "Omen"},
-        {"RitualRiteContainsOmenSinistralErasure",          "RitualRiteContainsOmenSinistralErasure",          RewardCat::Bounty,         "Omen"},
-        {"RitualRiteContainsOmenDextralCrystallisation",    "RitualRiteContainsOmenDextralCrystallisation",    RewardCat::Bounty,         "Omen"},
-        {"RitualRiteContainsOmenSinistralCrystallisation",  "RitualRiteContainsOmenSinistralCrystallisation",  RewardCat::Bounty,         "Omen"},
-        {"RitualRiteContainsOmenGreaterAnnulment",          "RitualRiteContainsOmenGreaterAnnulment",          RewardCat::Bounty,         "Omen"},
-        {"RitualRiteContainsOmenAmelioration",              "RitualRiteContainsOmenAmelioration",              RewardCat::Bounty,         "Omen"},
-        {"RitualRiteContainsOmenWhittling",                 "RitualRiteContainsOmenWhittling",                 RewardCat::Bounty,         "Omen"},
-        {"RitualRiteContainsOmenCorruption",                "RitualRiteContainsOmenCorruption",                RewardCat::Bounty,         "Omen"},
-        {"RitualRiteContainsOmenBlessed",                   "RitualRiteContainsOmenBlessed",                   RewardCat::Bounty,         "Omen"},
-        {"RitualRiteContainsOmenChance",                    "RitualRiteContainsOmenChance",                    RewardCat::Bounty,         "Omen"},
-        {"RitualRiteContainsOmenSanctification",            "RitualRiteContainsOmenSanctification",            RewardCat::Bounty,         "Omen"},
+        // Bounty: an Omen (15)
+        {"RitualRiteContainsOmenDextralExaltation",         "RitualRiteContainsOmenDextralExaltation",         "Omen"},
+        {"RitualRiteContainsOmenSinistralExaltation",       "RitualRiteContainsOmenSinistralExaltation",       "Omen"},
+        {"RitualRiteContainsOmenDextralAnnulment",          "RitualRiteContainsOmenDextralAnnulment",          "Omen"},
+        {"RitualRiteContainsOmenSinistralAnnulment",        "RitualRiteContainsOmenSinistralAnnulment",        "Omen"},
+        {"RitualRiteContainsOmenDextralErasure",            "RitualRiteContainsOmenDextralErasure",            "Omen"},
+        {"RitualRiteContainsOmenSinistralErasure",          "RitualRiteContainsOmenSinistralErasure",          "Omen"},
+        {"RitualRiteContainsOmenDextralCrystallisation",    "RitualRiteContainsOmenDextralCrystallisation",    "Omen"},
+        {"RitualRiteContainsOmenSinistralCrystallisation",  "RitualRiteContainsOmenSinistralCrystallisation",  "Omen"},
+        {"RitualRiteContainsOmenGreaterAnnulment",          "RitualRiteContainsOmenGreaterAnnulment",          "Omen"},
+        {"RitualRiteContainsOmenAmelioration",              "RitualRiteContainsOmenAmelioration",              "Omen"},
+        {"RitualRiteContainsOmenWhittling",                 "RitualRiteContainsOmenWhittling",                 "Omen"},
+        {"RitualRiteContainsOmenCorruption",                "RitualRiteContainsOmenCorruption",                "Omen"},
+        {"RitualRiteContainsOmenBlessed",                   "RitualRiteContainsOmenBlessed",                   "Omen"},
+        {"RitualRiteContainsOmenChance",                    "RitualRiteContainsOmenChance",                    "Omen"},
+        {"RitualRiteContainsOmenSanctification",            "RitualRiteContainsOmenSanctification",            "Omen"},
 
-        // --- Bounty: this map's Ritual contains currency orbs (13) ---
-        {"RitualRiteContainsDivineOrbs",                    "RitualRiteContainsDivineOrbs",                    RewardCat::Bounty,         "Currency"},
-        {"RitualRiteContainsDivineOrbs2",                   "RitualRiteContainsDivineOrbs2",                   RewardCat::Bounty,         "Currency"},
-        {"RitualRiteContainsDivineOrbs5",                   "RitualRiteContainsDivineOrbs5",                   RewardCat::Bounty,         "Currency"},
-        {"RitualRiteContainsChaosOrbs2",                    "RitualRiteContainsChaosOrbs2",                    RewardCat::Bounty,         "Currency"},
-        {"RitualRiteContainsChaosOrbs4",                    "RitualRiteContainsChaosOrbs4",                    RewardCat::Bounty,         "Currency"},
-        {"RitualRiteContainsChaosOrbs8",                    "RitualRiteContainsChaosOrbs8",                    RewardCat::Bounty,         "Currency"},
-        {"RitualRiteContainsExaltedOrbs2",                  "RitualRiteContainsExaltedOrbs2",                  RewardCat::Bounty,         "Currency"},
-        {"RitualRiteContainsExaltedOrbs4",                  "RitualRiteContainsExaltedOrbs4",                  RewardCat::Bounty,         "Currency"},
-        {"RitualRiteContainsExaltedOrbs8",                  "RitualRiteContainsExaltedOrbs8",                  RewardCat::Bounty,         "Currency"},
-        {"RitualRiteContainsOrbsOfAnnulment",               "RitualRiteContainsOrbsOfAnnulment",               RewardCat::Bounty,         "Currency"},
-        {"RitualRiteContainsOrbsOfAnnulment2",              "RitualRiteContainsOrbsOfAnnulment2",              RewardCat::Bounty,         "Currency"},
-        {"RitualRiteContainsOrbsOfChance",                  "RitualRiteContainsOrbsOfChance",                  RewardCat::Bounty,         "Currency"},
-        {"RitualRiteContainsOrbsOfChance2",                 "RitualRiteContainsOrbsOfChance2",                 RewardCat::Bounty,         "Currency"},
+        // Bounty: currency orbs (13)
+        {"RitualRiteContainsDivineOrbs",                    "RitualRiteContainsDivineOrbs",                    "Currency"},
+        {"RitualRiteContainsDivineOrbs2",                   "RitualRiteContainsDivineOrbs2",                   "Currency"},
+        {"RitualRiteContainsDivineOrbs5",                   "RitualRiteContainsDivineOrbs5",                   "Currency"},
+        {"RitualRiteContainsChaosOrbs2",                    "RitualRiteContainsChaosOrbs2",                    "Currency"},
+        {"RitualRiteContainsChaosOrbs4",                    "RitualRiteContainsChaosOrbs4",                    "Currency"},
+        {"RitualRiteContainsChaosOrbs8",                    "RitualRiteContainsChaosOrbs8",                    "Currency"},
+        {"RitualRiteContainsExaltedOrbs2",                  "RitualRiteContainsExaltedOrbs2",                  "Currency"},
+        {"RitualRiteContainsExaltedOrbs4",                  "RitualRiteContainsExaltedOrbs4",                  "Currency"},
+        {"RitualRiteContainsExaltedOrbs8",                  "RitualRiteContainsExaltedOrbs8",                  "Currency"},
+        {"RitualRiteContainsOrbsOfAnnulment",               "RitualRiteContainsOrbsOfAnnulment",               "Currency"},
+        {"RitualRiteContainsOrbsOfAnnulment2",              "RitualRiteContainsOrbsOfAnnulment2",              "Currency"},
+        {"RitualRiteContainsOrbsOfChance",                  "RitualRiteContainsOrbsOfChance",                  "Currency"},
+        {"RitualRiteContainsOrbsOfChance2",                 "RitualRiteContainsOrbsOfChance2",                 "Currency"},
 
-        // --- Bounty: this map's Ritual contains Greater/Perfect crafting orbs (22) ---
-        {"RitualRiteContainsGreaterAugmentation2",          "RitualRiteContainsGreaterAugmentation2",          RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsGreaterAugmentation4",          "RitualRiteContainsGreaterAugmentation4",          RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsGreaterAugmentation8",          "RitualRiteContainsGreaterAugmentation8",          RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsGreaterTransmutation2",         "RitualRiteContainsGreaterTransmutation2",         RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsGreaterTransmutation4",         "RitualRiteContainsGreaterTransmutation4",         RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsGreaterTransmutation8",         "RitualRiteContainsGreaterTransmutation8",         RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsGreaterChaos",                  "RitualRiteContainsGreaterChaos",                  RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsGreaterChaos2",                 "RitualRiteContainsGreaterChaos2",                 RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsGreaterChaos5",                 "RitualRiteContainsGreaterChaos5",                 RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsGreaterRegal",                  "RitualRiteContainsGreaterRegal",                  RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsGreaterRegal2",                 "RitualRiteContainsGreaterRegal2",                 RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsGreaterRegal5",                 "RitualRiteContainsGreaterRegal5",                 RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsGreaterExalt",                  "RitualRiteContainsGreaterExalt",                  RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsGreaterExalt2",                 "RitualRiteContainsGreaterExalt2",                 RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsGreaterExalt5",                 "RitualRiteContainsGreaterExalt5",                 RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsPerfectAugmentation",           "RitualRiteContainsPerfectAugmentation",           RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsPerfectAugmentation2",          "RitualRiteContainsPerfectAugmentation2",          RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsPerfectTransmutation",          "RitualRiteContainsPerfectTransmutation",          RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsPerfectTransmutation2",         "RitualRiteContainsPerfectTransmutation2",         RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsPerfectChaos",                  "RitualRiteContainsPerfectChaos",                  RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsPerfectRegal",                  "RitualRiteContainsPerfectRegal",                  RewardCat::Bounty,         "Crafting"},
-        {"RitualRiteContainsPerfectExalt",                  "RitualRiteContainsPerfectExalt",                  RewardCat::Bounty,         "Crafting"},
+        // Bounty: Greater and Perfect crafting orbs (22)
+        {"RitualRiteContainsGreaterAugmentation2",          "RitualRiteContainsGreaterAugmentation2",          "Crafting"},
+        {"RitualRiteContainsGreaterAugmentation4",          "RitualRiteContainsGreaterAugmentation4",          "Crafting"},
+        {"RitualRiteContainsGreaterAugmentation8",          "RitualRiteContainsGreaterAugmentation8",          "Crafting"},
+        {"RitualRiteContainsGreaterTransmutation2",         "RitualRiteContainsGreaterTransmutation2",         "Crafting"},
+        {"RitualRiteContainsGreaterTransmutation4",         "RitualRiteContainsGreaterTransmutation4",         "Crafting"},
+        {"RitualRiteContainsGreaterTransmutation8",         "RitualRiteContainsGreaterTransmutation8",         "Crafting"},
+        {"RitualRiteContainsGreaterChaos",                  "RitualRiteContainsGreaterChaos",                  "Crafting"},
+        {"RitualRiteContainsGreaterChaos2",                 "RitualRiteContainsGreaterChaos2",                 "Crafting"},
+        {"RitualRiteContainsGreaterChaos5",                 "RitualRiteContainsGreaterChaos5",                 "Crafting"},
+        {"RitualRiteContainsGreaterRegal",                  "RitualRiteContainsGreaterRegal",                  "Crafting"},
+        {"RitualRiteContainsGreaterRegal2",                 "RitualRiteContainsGreaterRegal2",                 "Crafting"},
+        {"RitualRiteContainsGreaterRegal5",                 "RitualRiteContainsGreaterRegal5",                 "Crafting"},
+        {"RitualRiteContainsGreaterExalt",                  "RitualRiteContainsGreaterExalt",                  "Crafting"},
+        {"RitualRiteContainsGreaterExalt2",                 "RitualRiteContainsGreaterExalt2",                 "Crafting"},
+        {"RitualRiteContainsGreaterExalt5",                 "RitualRiteContainsGreaterExalt5",                 "Crafting"},
+        {"RitualRiteContainsPerfectAugmentation",           "RitualRiteContainsPerfectAugmentation",           "Crafting"},
+        {"RitualRiteContainsPerfectAugmentation2",          "RitualRiteContainsPerfectAugmentation2",          "Crafting"},
+        {"RitualRiteContainsPerfectTransmutation",          "RitualRiteContainsPerfectTransmutation",          "Crafting"},
+        {"RitualRiteContainsPerfectTransmutation2",         "RitualRiteContainsPerfectTransmutation2",         "Crafting"},
+        {"RitualRiteContainsPerfectChaos",                  "RitualRiteContainsPerfectChaos",                  "Crafting"},
+        {"RitualRiteContainsPerfectRegal",                  "RitualRiteContainsPerfectRegal",                  "Crafting"},
+        {"RitualRiteContainsPerfectExalt",                  "RitualRiteContainsPerfectExalt",                  "Crafting"},
         };
-        ApplyChaosExaltLabelKostyl(v);   // KOSTYL: swap base Chaos<->Exalted labels (see note above)
+        ApplyChaosExaltLabelKostyl(v);
         return v;
     }();
     return k;
 }
 
-inline RewardCat CategoryOf(const std::string& modId) {
-    if (modId.find("OtherMaps") != std::string::npos) return RewardCat::Proliferation;
-    if (modId.find("Contains")  != std::string::npos) return RewardCat::Bounty;
-    return RewardCat::Unknown;
-}
-
-// The text key of a reward's short overlay/picker label ("reward_<Mods Id>", the base
-// Chaos/Exalted orbs swapped as above); "" for a mod the catalog does not know (draw
-// RewardFallbackLabel then).
+// The text key of a reward's label, "" for a Mod the catalog does not know (then draw RewardFallbackLabel).
 inline const std::unordered_map<std::string, const char*>& RewardLabelIds() {
     static const std::unordered_map<std::string, const char*> kMap = [] {
         std::unordered_map<std::string, const char*> m;
@@ -171,10 +142,8 @@ inline std::string RewardLabelKey(const std::string& modId) {
 }
 inline bool IsCatalogReward(const std::string& modId) { return RewardLabelIds().count(modId) != 0; }
 
-// A readable label for a mod the catalog does not know (a future game-added reward): the id
-// spelled out in English, never translated.
+// The id spelled out in English, for a Mod the catalog does not know (added by a patch). Never translated.
 inline std::string RewardFallbackLabel(const std::string& modId) {
-    // Strip known prefixes and space-out CamelCase.
     std::string s = modId;
     for (const char* pfx : { "RitualRiteOtherMaps", "RitualRiteContains", "RitualRite" }) {
         size_t len = std::char_traits<char>::length(pfx);
@@ -190,15 +159,13 @@ inline std::string RewardFallbackLabel(const std::string& modId) {
     return out.empty() ? modId : out;
 }
 
-// Ranking tier for the pool sort. Higher value = sorted higher.
+// The pool list is sorted by tier first, the highest on top.
 enum class PriceTier { Normal = 0, VeryRareUnique = 1, TopUnique = 2 };
 
-// poe2scout lookup name + stack qty + sort tier for a reward id. priceName == "" =>
-// unpriceable (proliferation modifiers, or "Very Rare Unique" which has no single price).
+// The English name the host's price service looks up; "" = no single price (Proliferation, "Very Rare Unique").
 struct RewardPriceInfo { const char* priceName; int qty; PriceTier tier; };
 
-// id -> price info. All names reconciled against the live poe2scout "Runes of Aldur" dump
-// (2026-06-16); LookupPrice's whole-word contains fallback covers any minor wording drift.
+// Names as poe2scout spells them: the host finds a currency only by its exact name.
 inline const std::unordered_map<std::string, RewardPriceInfo>& RewardPriceTable() {
     static const std::unordered_map<std::string, RewardPriceInfo> k = [] {
         std::unordered_map<std::string, RewardPriceInfo> m = {
@@ -214,7 +181,7 @@ inline const std::unordered_map<std::string, RewardPriceInfo>& RewardPriceTable(
         {"RitualRiteContainsAstramentis",      {"Astramentis",          1, PriceTier::Normal}},
         {"RitualRiteContainsDreamFragments",   {"Dream Fragments",      1, PriceTier::Normal}},
         {"RitualRiteContainsOriginalSin",      {"Original Sin",         1, PriceTier::Normal}},
-        // Omens (poe2scout "ritual" category)
+        // Omens
         {"RitualRiteContainsOmenDextralExaltation",      {"Omen of Dextral Exaltation",       1, PriceTier::Normal}},
         {"RitualRiteContainsOmenSinistralExaltation",    {"Omen of Sinistral Exaltation",     1, PriceTier::Normal}},
         {"RitualRiteContainsOmenDextralAnnulment",       {"Omen of Dextral Annulment",        1, PriceTier::Normal}},
@@ -244,7 +211,7 @@ inline const std::unordered_map<std::string, RewardPriceInfo>& RewardPriceTable(
         {"RitualRiteContainsOrbsOfAnnulment2", {"Orb of Annulment", 2, PriceTier::Normal}},
         {"RitualRiteContainsOrbsOfChance",     {"Orb of Chance",    1, PriceTier::Normal}},
         {"RitualRiteContainsOrbsOfChance2",    {"Orb of Chance",    2, PriceTier::Normal}},
-        // Greater/Perfect crafting orbs (names)
+        // Greater and Perfect crafting orbs
         {"RitualRiteContainsGreaterAugmentation2",  {"Greater Orb of Augmentation",  2, PriceTier::Normal}},
         {"RitualRiteContainsGreaterAugmentation4",  {"Greater Orb of Augmentation",  4, PriceTier::Normal}},
         {"RitualRiteContainsGreaterAugmentation8",  {"Greater Orb of Augmentation",  8, PriceTier::Normal}},
@@ -268,8 +235,7 @@ inline const std::unordered_map<std::string, RewardPriceInfo>& RewardPriceTable(
         {"RitualRiteContainsPerfectRegal",          {"Perfect Regal Orb",            1, PriceTier::Normal}},
         {"RitualRiteContainsPerfectExalt",          {"Perfect Exalted Orb",          1, PriceTier::Normal}},
         };
-        // KOSTYL: swap base Chaos<->Exalted PRICE names so a swapped-label orb is priced as the item
-        // it now displays as (quantity unchanged — only the orb TYPE is swapped). See note above AllRewards.
+        // The swap of kChaosExaltSwapPairs: an orb is priced as the item its label names.
         for (auto& p : kChaosExaltSwapPairs) {
             auto a = m.find(p[0]); auto b = m.find(p[1]);
             if (a != m.end() && b != m.end()) { const char* t = a->second.priceName; a->second.priceName = b->second.priceName; b->second.priceName = t; }
@@ -285,24 +251,19 @@ inline RewardPriceInfo PriceInfoFor(const std::string& id) {
     return (it != m.end()) ? it->second : RewardPriceInfo{ "", 1, PriceTier::Normal };
 }
 
-// "Very Rare Unique" (RitualRiteContainsVeryRareUnique) has no single price — the unique you
-// actually receive is random — so poe2scout can't price it. It would otherwise count as 0:
-// shown as "-" in the value tables and IGNORED by "Find best path" (a route ending in it is
-// "worth" nothing and never wins). We assign it a fixed POTENTIAL value so such routes are
-// ranked/shown, but it is ALWAYS surfaced to the user as a potential estimate, never a real
-// price. Single source of truth for the placeholder value + the id check.
+// "Very Rare Unique" gives a random unique, so it has no price. It gets a fixed POTENTIAL value instead of 0, or Find best
+// path would ignore it; every place that shows the value marks it as an estimate.
 inline constexpr double kVeryRareUniquePotentialDivine = 20.0;
 inline bool IsPotentialValueReward(const std::string& id) {
     return id == "RitualRiteContainsVeryRareUnique";
 }
-// Placeholder chaos value for a "potential" reward (0 if `id` isn't one, or the divine rate is
-// unknown — e.g. prices not loaded yet, in which case it stays 0 like before).
+// The placeholder in chaos; 0 for any other reward, and while the divine rate is not loaded.
 inline double PotentialChaos(const std::string& id, double divineInChaos) {
     return (IsPotentialValueReward(id) && divineInChaos > 0.0)
          ? kVeryRareUniquePotentialDivine * divineInChaos : 0.0;
 }
 
-// Group name ("Proliferation"/"Unique"/"Omen"/"Currency"/"Crafting") for colouring; "" if unknown.
+// RewardDef::group, "" for a Mod the catalog does not know.
 inline const char* RewardGroup(const std::string& id) {
     static const std::unordered_map<std::string, const char*> g = [] {
         std::unordered_map<std::string, const char*> m;
