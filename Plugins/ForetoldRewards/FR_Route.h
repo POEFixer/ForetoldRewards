@@ -60,8 +60,8 @@ inline std::vector<Grid> SortedNeighbors(const ConnEntry& anchor, const std::vec
 constexpr int kMapTypeRegular = 0;    // EndgameMaps map type of an ordinary map
 constexpr int kMapTypeUnknown = -1;   // no trusted reading: the name list decides
 constexpr int kMapTypeNoRow   = -2;   // the node has no EndgameMaps row: never on a route
-// A node's map state, low two bits: 0 = unavailable, 1 = available, 2 = completed + available,
-// 3 = completed + unavailable.
+// A node's map state, low two bits: 0 = closed, 1 = open, 2 = failed (entered, not completed), 3 = completed. This
+// bit is set in both states a step may not take: failed and completed.
 constexpr int kMapStateCompleted = 2;
 
 // May the game put this loaded map on a route after the START? `specialName` is asked only while the type is unknown
