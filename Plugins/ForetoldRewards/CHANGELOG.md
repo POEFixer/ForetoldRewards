@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2
+
+- Built with the plugin SDK headers of POEFixer 438. Nothing changes in what the plugin does.
+
 ## 1.1.1
 
 - Your settings are remembered: Show window, Hover mode, Live, the value currency and the update throttle no longer return to their defaults after a restart or an update.
